@@ -26,6 +26,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   jq \
   nano \
   vim \
+  tmux \
+  ncurses-term \
   wget \
   curl \
   ca-certificates \
@@ -81,6 +83,9 @@ RUN npm install -g @playwright/cli@latest && \
 # Install Codex
 RUN npm i -g @openai/codex
 
+# Configure tmux for the VS Code integrated terminal.
+COPY tmux.conf /etc/tmux.conf
+
 # Copy and set up firewall script
 COPY init-firewall.sh /usr/local/bin/
 COPY init-context7.sh /usr/local/bin/
@@ -126,5 +131,8 @@ RUN echo 'alias codex="codex --no-daemon"' >> ~/.zshrc
 # Install Chromium for Playwright
 RUN playwright-cli install-browser chromium
 
-# Install uv
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+# Install uv and make its managed Python available to all container shells.
+ENV PATH="/home/node/.local/bin:${PATH}"
+ARG PYTHON_VERSION=3.13
+RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh && \
+  uv python install "${PYTHON_VERSION}" --default
