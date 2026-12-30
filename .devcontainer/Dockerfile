@@ -105,9 +105,10 @@ COPY init-statusline.sh /usr/local/bin/
 COPY statusline.sh /usr/local/lib/claude-statusline.sh
 COPY agentic-role.py /usr/local/bin/agentic-role
 COPY agentic-session.sh /usr/local/bin/agentic-session
+COPY agentic-neon.sh /usr/local/bin/agentic-neon
 COPY agentic-profile.py /usr/local/lib/agentic-profile.py
 COPY init-agentic-profile.sh /usr/local/bin/init-agentic-profile.sh
-RUN chmod 0755 /usr/local/bin/agentic-role /usr/local/bin/agentic-session /usr/local/bin/init-agentic-profile.sh /usr/local/lib/agentic-profile.py && \
+RUN chmod 0755 /usr/local/bin/agentic-role /usr/local/bin/agentic-neon /usr/local/bin/agentic-session /usr/local/bin/init-agentic-profile.sh /usr/local/lib/agentic-profile.py && \
   mkdir -p /opt/agentic/bin && \
   ln -s /usr/local/lib/agentic-profile.py /usr/local/bin/agentic-profile && \
   for cli in claude codex agy; do ln -s /usr/local/lib/agentic-profile.py "/opt/agentic/bin/$cli"; done

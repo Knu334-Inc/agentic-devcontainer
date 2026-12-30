@@ -4,25 +4,39 @@
 
 ## ボリュームの構成
 
-| データ | ボリューム | 範囲 |
+Docker ホストごと（信頼境界ごと）に固定名の外部ボリューム **1個** だけを用意する。以下の各サブディレクトリを Compose の `volume.subpath` で個別にマウントする。ボリュームのルートや他リポジトリの領域は通常の DevContainer にはマウントしない。
+
+| 実体 | マウント先 | 範囲 |
 | --- | --- | --- |
-| CLI のローカルホーム（Claude / Codex / Antigravity） | `claude-code-config` / `codex-config` / `antigravity-config` | Compose プロジェクト固有。既存の名前を維持 |
-| 認証ファイル・グローバル設定・指定のカスタマイズ | `agentic-profile` | 外部固定名。起動前/正常終了後に対象だけ同期 |
-| Linux Secret Service の暗号化キーチェーン | `antigravity-keyrings` | 外部固定名。解除用パスワードは保存しない |
-| Cross-tool global Skills | `agentic-global-skills` | 外部固定名。 `~/.agents/skills/` のみ |
-| シェル履歴・その他の `~/.agents/` | `claude-code-bashhistory` / `codex-agents` | Compose プロジェクト固有 |
+| `shared/profile` | `~/.agentic-profile` | 同期対象の認証・設定 |
+| `shared/keyrings` | `~/.local/share/keyrings` | 暗号化キーチェーン |
+| `shared/skills` | `~/.agents/skills` | 共通 Skills |
+| `projects/<ID>/claude` | `~/.claude` | リポジトリ固有 |
+| `projects/<ID>/codex` | `~/.codex` | リポジトリ固有 |
+| `projects/<ID>/agy` | `~/.gemini` | リポジトリ固有 |
+| `projects/<ID>/agents` | `~/.agents` | 共通 Skills 以外は固有 |
+| `projects/<ID>/commandhistory` | `/commandhistory` | シェル履歴は固有 |
 
-各リポジトリに別の Compose プロジェクト名が付くようにする（デフォルトの DevContainer を想定。同じプロジェクト名を別リポジトリに意図的に指定しない）。同じ名前のディレクトリが複数ある場合も Compose プロジェクト名が別か確認する。
+### 新規リポジトリの初回準備
 
-外部ボリュームは **Docker ホストで一度だけ** 作成する。
+Docker Engine と Compose は volume subpath をサポートする版が必要（Compose v5.8.1 の設定解釈を検証済み。[Compose 仕様](https://docs.docker.com/reference/compose-file/services/#volumes)）。開くリポジトリのルートで次を実行する。例の `redpower` はリポジトリごとの一意なIDに置き換える。
 
 ```bash
-docker volume create agentic-devcontainer-profile
-docker volume create agentic-devcontainer-keyrings
-docker volume create agentic-devcontainer-skills
+bash .devcontainer/init-agentic-storage.sh redpower
 ```
 
-`.env.sample` の `AGENTIC_PROFILE_VOLUME`・`AGENTIC_KEYRINGS_VOLUME`・`AGENTIC_SKILLS_VOLUME` を共通にする。同じ Docker ホストでのみ共有される。他ユーザーや信頼できないリポジトリには別の3ボリュームを用意する。外部ボリュームは Compose の `down -v` の削除対象外だが、ボリューム自身の削除や prune は行わない。リポジトリの Git に認証情報や共有データが入ることはない。
+このコマンドは共通ボリュームを作成し、対象リポジトリのサブディレクトリだけを準備する。同じコマンドを再実行してもデータは上書きしない。作成時の UID/GID は node の標準値 1000:1000。Linux で DevContainer の node UID/GID を変更する場合は `AGENTIC_STORAGE_UID` と `AGENTIC_STORAGE_GID` を実際の値に合わせる。同じ共有ボリュームでは同じ UID/GID を使う。既存領域の所有者やモードが異なる場合は自動変更せず失敗する。
+
+出力された2行を既存の `.devcontainer/.env` に設定する（自動上書きしない）。
+
+```dotenv
+AGENTIC_STORAGE_VOLUME=agentic-devcontainer-state
+AGENTIC_PROJECT_ID=redpower
+```
+
+別のリポジトリでは異なるID（小文字英数字、ハイフン、アンダースコア）を指定する。クローン先や Compose プロジェクト名が変わっても、同じ履歴を使うならIDを変えない。新しいリポジトリに以前のIDを流用しない。異なるIDを使えば、同じDockerホストで新規に作られる名前付きボリュームは増えない。
+
+外部ボリュームなので `docker compose down -v` では削除されない。信頼できないリポジトリや別ユーザー/アカウントは別のボリューム名を使う。同一ボリュームはバックアップ・復元・削除の単位でもあるため、ボリューム自身の削除や prune は行わない。秘密情報を Git に登録しない。
 
 ## 共有対象の実体
 
@@ -38,7 +52,7 @@ docker volume create agentic-devcontainer-skills
 
 1. 最初のリポジトリで DevContainer を再ビルドし、[3モデル構成](three-model-orchestration.md) の手順で認証と Superpowers インストールを行う。既存の認証ファイルは共有側が未初期化であればそのまま取り込む。
 2. CLI はこれまで通り `claude`・`codex`・`agy` を実行する。PATH の先頭にある薄い wrapper が、実 CLI の起動前に共有プロファイルを同期し、正常終了後に更新を反映する。CLI の保存方式を変えず、認証ファイルの atomic rename にも対応する。Superpowers の設計/レビュー用 helper も同じ wrapper 経由で動く。
-3. 別のリポジトリで同じ外部ボリュームを使って起動する。各CLIの会話はローカルに新規保存され、共有のログイン/グローバル設定を取得する。Antigravity は `agentic-session` でキーチェーンを解除する（アカウントの再ログインとは別）。
+3. 別のリポジトリで同じ外部ボリューム名を使い、異なるプロジェクトIDを準備して起動する。各CLIの会話はローカルに新規保存され、共有のログイン/グローバル設定を取得する。Antigravity は `agentic-session` でキーチェーンを解除する（アカウントの再ログインとは別）。
 4. グローバル設定をCLI外で変更した場合は `agentic-profile sync claude`、`agentic-profile sync codex`、または `agentic-profile sync agy` で明示的に同期できる。正常終了した logout による共有認証ファイルの削除も次回同期で各リポジトリに反映する。
 
 ### 同時実行の制限
@@ -47,7 +61,7 @@ docker volume create agentic-devcontainer-skills
 
 ### 既存データの移行・競合
 
-既存のプロジェクト固有ボリューム名は維持するので、旧会話/DBはそのまま残る。初回同期で共有側とローカル側に異なる認証や設定が既にある場合、どちらも上書きせず停止する。両方を確認してから該当CLIについて片方を明示する。
+旧ボリュームは自動削除されない。次の移行手順を先に実施する。初回同期で共有側とローカル側に異なる認証や設定が既にある場合、どちらも上書きせず停止する。両方を確認してから該当CLIについて片方を明示する。
 
 ```bash
 # このリポジトリの既存設定を共通設定にする場合（競合項目のみ）
@@ -58,7 +72,46 @@ agentic-profile resolve claude --prefer shared
 
 競合時に選ばなかった版は、そのリポジトリのローカル CLI ホーム下の `.agentic-profile-conflicts/` に退避される。認証情報も含み得るため、公開・Git 登録しない。異常終了中に認証ファイルが変わった場合も勝手に共有しない。必要なら正しいアカウントで再認証してから明示解決する。
 
-旧 `codex-agents` ボリュームの Skills ディレクトリは新しい外部 Skills ボリュームで覆われるが削除しない。旧プロジェクトの Skills を移す必要がある場合は旧ボリューム名を確認し、停止中に必要な Skills だけを重複確認の上で移す。既に旧プロジェクト専用の Antigravity キーチェーンを作っていた場合も、旧ボリュームは残る。暗号化キーチェーン同士を自動で合成せず、新しい共通キーチェーンで初回だけログインするか、責任を持って選んだ1つの旧キーチェーンから移行する。
+### 旧ボリュームから移す
+
+既存の全 DevContainer と CLI を停止し、旧ボリュームをバックアップしてから、新しい構成で初回起動する **前** に実行する。未移行の旧ボリュームを削除しない。
+
+| 旧ボリューム（実名は `docker volume ls` で確認） | 新しいサブディレクトリ |
+| --- | --- |
+| `<compose>_claude-code-config` | `projects/<ID>/claude` |
+| `<compose>_codex-config` | `projects/<ID>/codex` |
+| `<compose>_antigravity-config` | `projects/<ID>/agy` |
+| `<compose>_codex-agents` | `projects/<ID>/agents` |
+| `<compose>_claude-code-bashhistory` | `projects/<ID>/commandhistory` |
+| `agentic-devcontainer-profile`（旧PR構成で使用した場合） | `shared/profile` |
+| `agentic-devcontainer-keyrings` | `shared/keyrings` |
+| `agentic-devcontainer-skills` | `shared/skills` |
+
+1. 上の初回準備コマンドで移行先を作る。
+2. 下の例をペアごとに実行する。旧ボリュームは読み取り専用、新しい領域が空でない場合はコピーせず停止する。旧データが存在する場合だけコピーする。コピー先のルートの所有者と0700権限は維持する。コピーが途中で失敗した場合は旧データを残したまま、新領域の部分コピーを確認する。
+
+```bash
+OLD=redpower_claude-code-config
+NEW=agentic-devcontainer-state
+DEST=projects/redpower/claude
+docker volume inspect "$OLD" "$NEW" >/dev/null && \
+docker run --rm --network none \
+  --mount "type=volume,src=$OLD,dst=/old,readonly,volume-nocopy" \
+  --mount "type=volume,src=$NEW,dst=/new,volume-subpath=$DEST,volume-nocopy" \
+  busybox:1.37 sh -ec '
+    [ -z "$(ls -A /new)" ] || { echo "Destination not empty" >&2; exit 1; }
+    owner=$(stat -c "%u:%g" /new)
+    mode=$(stat -c "%a" /new)
+    restore_root() { chown "$owner" /new && chmod "$mode" /new; }
+    trap restore_root EXIT
+    cp -a /old/. /new/
+    restore_root
+    diff -r /old /new
+  '
+```
+
+3. 共有 Skills を旧プロジェクトの `codex-agents/skills` から移す必要がある場合は、別途内容を確認して必要なものだけを移す。新しい `~/.agents/skills` は共有領域で覆われる。`shared/keyrings` へは選んだ1個の旧キーチェーンのみ移す（プロジェクト専用キーチェーンの場合も同じ）。異なる旧認証・キーチェーンを自動合成しない。移行先の所有者・権限が揃わない場合は初回準備コマンドが失敗するので、内容を確認してから修正する。
+4. 新構成で認証・過去の会話・設定・信頼情報を確認する。移行済みの旧ボリュームだけを、バックアップを確保した上で手動削除できる。別のリポジトリが使うものは消さない。
 
 既存 Context7 と statusline 初期化は共有設定の取り込み後に実行する。共有プロファイルが競合・使用中の場合でもコンテナ自体は開き、初期化は保留される。競合を解消または他CLIを閉じてから `init-agentic-profile.sh` を再実行する。
 

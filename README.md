@@ -5,19 +5,19 @@ Claude Code / Codex CLI / Antigravity CLI プロジェクト向けDevContainer�
 デフォルトで[Context7](https://context7.com/)・[Playwright CLI](https://playwright.dev/)をセットアップする。  
 Claude Code・Codex CLI 両方から Context7 を利用可能。
 
-Antigravity から Superpowers を使い、Gemini 4 Neon (xhigh) で進行、Claude Opus 5.6 (max) で設計、GPT-6.3 Astra (max) で独立レビューするオプション構成も利用可能。初回認証と使い方は [3 モデル構成](docs/three-model-orchestration.md) を参照。
+Antigravity から Superpowers を使い、Gemini 4 Neon (既定 high) で進行、Claude Opus 5.6 (既定 medium) で設計、GPT-6.3 Astra (既定 max) で独立レビューするオプション構成も利用可能。初回認証と使い方は [3 モデル構成](docs/three-model-orchestration.md) を参照。
 
-認証とグローバル設定は同じDockerホストの信頼できるリポジトリ間で共有し、会話・セッション・信頼設定はプロジェクトごとに保持する。初回のみ [共有プロファイルの外部ボリューム作成手順](docs/shared-agent-profile.md) を実行する。
+認証とグローバル設定は同じDockerホストの信頼できるリポジトリ間で共有し、会話・セッション・信頼設定はプロジェクトごとに保持する。全リポジトリで固定ボリューム1個を使う。各リポジトリの初回のみ [外部ボリュームと専用領域の準備手順](docs/shared-agent-profile.md) を実行する。
 
 ## 前提要件
 
-- [Docker](https://www.docker.com/ja-jp/) がインストール済みであること
+- [Docker](https://www.docker.com/ja-jp/) がインストール済みであること（Engine / Compose ともに volume subpath 対応が必要）
 - VS Code に [Dev Container拡張機能](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers)がインストール済みであること
 
 ## 要修正箇所
 
 - **CLAUDE.md** — プロジェクト概要を記載する必要あり。`AGENTS.md` はこのファイルへのシンボリックリンクのため、Codex CLI も同じ内容を参照する。
-- **.devcontainer/.env.sample** — .envにコピーの上、`GH_TOKEN`・`GIT_USER_EMAIL`・`GIT_USER_NAME` を設定する必要あり（`CONTEXT7_API_KEY` はContext7を利用する場合、`ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY` はClaudeのプロキシ/APIを明示的に利用する場合のみ設定。サブスクリプションによるCLI認証にAPIキーは不要）。
+- **.devcontainer/.env.sample** — .envにコピーの上、`GH_TOKEN`・`GIT_USER_EMAIL`・`GIT_USER_NAME` と一意の `AGENTIC_PROJECT_ID` を設定する必要あり（`CONTEXT7_API_KEY` はContext7を利用する場合、`ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY` はClaudeのプロキシ/APIを明示的に利用する場合のみ設定。サブスクリプションによるCLI認証にAPIキーは不要）。
 - **.devcontainer/init-firewall.sh** — Claude Codeのアクセス制限のため指定ドメイン以外へのアクセスを拒否している。  
 許可ドメインを追加する場合は`# Resolve and add other allowed domains`セクションにドメイン追加する。  
 デフォルトでは`Github` `Google` `Anthropic API` `VSCode関連` `NPMレジストリ` `Context7` `OpenAI API`を許可。
@@ -47,7 +47,7 @@ rm -rf ClaudeCodeDevContainer.git
 ```bash
 git clone <新規リポジトリのGithubリンク>
 ```
-7. VS Codeでローカルリポジトリを開く。
+7. 新しいリポジトリで `.env` を設定し、ホストで `bash .devcontainer/init-agentic-storage.sh <project-id>` を実行してから VS Codeで開く。
 8. コンテナーで現在のフォルダを開く を実行する。
 9. ターミナルを開くと Claude Code・Codex CLI・Antigravity CLI が使用可能となる。各CLIの認証は利用者が行う。
 

@@ -56,7 +56,7 @@ if case == "nonzero":
 """
 
 class RoleTests(unittest.TestCase):
-    def invoke(self, role, case="ok", resume=None):
+    def invoke(self, role, case="ok", resume=None, effort=None, overrides=None):
         with tempfile.TemporaryDirectory() as directory:
             d = Path(directory)
             for name in ("claude", "codex"):
@@ -68,7 +68,12 @@ class RoleTests(unittest.TestCase):
                        TEST_CASE=case, TEST_CAPTURE=str(capture),
                        ANTHROPIC_BASE_URL="https://invalid.example", ANTHROPIC_API_KEY="test",
                        OPENAI_API_KEY="test")
+            env.pop("AGENTIC_DESIGN_EFFORT", None)
+            env.pop("AGENTIC_REVIEW_EFFORT", None)
+            env.update(overrides or {})
             args = [sys.executable, str(ROLE), role]
+            if effort is not None:
+                args += ["--effort", effort]
             if role == "review":
                 args += ["--candidate", "abc123"]
             if resume:
@@ -83,12 +88,44 @@ class RoleTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["session_id"], "designer-1")
         self.assertIn("claude-opus-5-6", c["args"])
-        self.assertIn("max", c["args"])
+        self.assertEqual(c["args"][c["args"].index("--effort") + 1], "medium")
         self.assertIn("designer-1", c["args"])
         self.assertIn("Read,Grep,Glob", c["args"])
         self.assertFalse(c["has_proxy"])
         self.assertFalse(c["has_api_key"])
         self.assertIn("Inspect candidate", c["stdin"])
+
+    def test_design_effort_precedence(self):
+        for effort, overrides, expected in (
+            (None, {"AGENTIC_DESIGN_EFFORT": "high"}, "high"),
+            ("low", {"AGENTIC_DESIGN_EFFORT": "high"}, "low"),
+        ):
+            with self.subTest(effort=effort):
+                r, c = self.invoke("design", effort=effort, overrides=overrides)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(c["args"][c["args"].index("--effort")+1], expected)
+                self.assertEqual(json.loads(r.stdout)["requested_effort"], expected)
+
+    def test_review_effort_precedence(self):
+        for effort, overrides, expected in (
+            (None, {"AGENTIC_REVIEW_EFFORT": "high"}, "high"),
+            ("medium", {"AGENTIC_REVIEW_EFFORT": "high"}, "medium"),
+        ):
+            with self.subTest(effort=effort):
+                r, c = self.invoke("review", effort=effort, overrides=overrides)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn('model_reasoning_effort="' + expected + '"', c["args"])
+                self.assertEqual(json.loads(r.stdout)["requested_effort"], expected)
+
+    def test_invalid_effort_never_launches_cli(self):
+        for role, effort, overrides in (
+            ("design", "bad", {}),
+            ("review", None, {"AGENTIC_REVIEW_EFFORT": 'max" invalid'}),
+        ):
+            with self.subTest(role=role):
+                r, c = self.invoke(role, effort=effort, overrides=overrides)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual(c, {})
 
     def test_design_requires_subscription(self):
         r, c = self.invoke("design", "api")

@@ -4,13 +4,13 @@
 
 | 役割 | モデル | CLI |
 | --- | --- | --- |
-| オーケストレーター・実装管理 | Gemini 4 Neon xhigh | agy |
-| 設計・実装計画 | Claude Opus 5.6 max | claude |
-| 独立レビュー | GPT-6.3 Astra max | codex |
+| オーケストレーター・実装管理 | Gemini 4 Neon（既定 high） | agy |
+| 設計・実装計画 | Claude Opus 5.6（既定 medium） | claude |
+| 独立レビュー | GPT-6.3 Astra（既定 max） | codex |
 
 ## 初回セットアップ
 
-1. 最初にホストで [共通プロファイルの外部ボリューム](shared-agent-profile.md) を用意し、DevContainer を再ビルドする。CLI の会話・セッション用ボリュームはリポジトリ単位、認証とグローバル設定は共通になる。
+1. 最初にホストで [外部共有ボリュームとリポジトリ用領域](shared-agent-profile.md) を用意し、DevContainer を再ビルドする。認証・グローバル設定と、リポジトリ固有の会話を1ボリューム内の異なる領域に保持する。
 2. Linux の Secret Service を利用するため、コンテナのターミナルで次を実行する。パスワードはログインキーチェーンの新規作成・解除に使うローカルのパスワード。Google のパスワードではない。空のパスワードやファイルへの平文保存は使わない。
 
    ```bash
@@ -34,16 +34,36 @@
    ```bash
    agy plugin install https://github.com/obra/superpowers
    agy models
-   agy --model gemini-4-neon-xhigh
+   agentic-neon
    ```
 
    `/skills` で Superpowers と `agentic-orchestration` が見えることを確認する。専用 Skill は `.agents/skills.json` を通じて `.devcontainer/antigravity-skills/` から読み込むため、Codex の通常の `.agents/skills/` や Claude の `.claude/skills/` へはコピーしない。個別に Claude/Codex で直接作業する既存の手順は継続できる。
 
 5. あとは Neon に「Superpowers を使って機能を設計・実装して」と依頼する。設計案と計画案は Opus、独立レビューは Astra、実装管理とユーザー承認は Neon が担当する。権限ダイアログが出た場合、内容を確認して該当 helper の実行だけを許可する。ネストした CLI が Antigravity の sandbox 内からネットワークや認証情報にアクセスできない場合も、必要なコマンドだけを個別に許可し、firewall や sandbox を一律に無効化しない。
 
+## 推論強度の変更
+
+`.devcontainer/.env` の次の値で既定を変更し、コンテナを再作成すると反映される。
+
+```dotenv
+AGENTIC_GEMINI_EFFORT=high
+AGENTIC_DESIGN_EFFORT=medium
+AGENTIC_REVIEW_EFFORT=max
+```
+
+各呼び出しの `--effort` が設定より優先する。Neon は起動後も `/effort` で変更できる。通常の `agy` / `claude` / `codex` を直接起動する場合はそれぞれのCLIの設定に従う。
+
+```bash
+agentic-neon --effort xhigh
+agentic-role design --effort high < /tmp/design-prompt.md
+agentic-role review --effort medium --candidate "$CANDIDATE_ID" < /tmp/review-prompt.md
+```
+
+モデルは担当ごとに維持する。各モデルが対応していない推論レベルを選んだ場合はCLIのエラーをそのまま扱い、別レベルに黙ってフォールバックしない。
+
 ## CLI helper
 
-`agentic-role design` と `agentic-role review --candidate <ID>` は、依頼プロンプトを標準入力で受け取り、結果の JSON を標準出力に返す。両者ともモデルと推論レベルを明示する。既存の API/proxy 環境変数を子プロセスから除外し、Claude はサブスクリプション認証を確認、Codex は ChatGPT ログインと read-only sandbox を指定する。利用者のグローバル設定・管理ポリシーや契約上の課金設定は別途確認が必要。これは信頼できるローカルリポジトリを対象にした分担であり、同一 OS ユーザーの CLI 間の完全なセキュリティ隔離ではない。
+`agentic-role design` と `agentic-role review --candidate <ID>` は、依頼プロンプトを標準入力で受け取り、結果の JSON を標準出力に返す。両者ともモデルと指定された推論レベルを明示し、結果JSONに `requested_effort` を記録する。既存の API/proxy 環境変数を子プロセスから除外し、Claude はサブスクリプション認証を確認、Codex は ChatGPT ログインと read-only sandbox を指定する。利用者のグローバル設定・管理ポリシーや契約上の課金設定は別途確認が必要。これは信頼できるローカルリポジトリを対象にした分担であり、同一 OS ユーザーの CLI 間の完全なセキュリティ隔離ではない。
 
 - review の 0 は完全な APPROVE、3 は NEEDS_FIXES、それ以外は BLOCKED/実行失敗。候補 ID や指摘と判定が矛盾すると失敗。
 - `--resume <SESSION_ID>` で同じセッションを再開する。ID を控え、別セッションを誤って再開しない。

@@ -14,14 +14,54 @@ services:
       - NET_ADMIN
       - NET_RAW
     volumes:
-      - claude-code-bashhistory:/commandhistory
-      - claude-code-config:/home/node/.claude
-      - codex-config:/home/node/.codex
-      - codex-agents:/home/node/.agents
-      - agentic-global-skills:/home/node/.agents/skills
-      - agentic-profile:/home/node/.agentic-profile
-      - antigravity-config:/home/node/.gemini
-      - antigravity-keyrings:/home/node/.local/share/keyrings
+      - type: volume
+        source: agentic-storage
+        target: /commandhistory
+        volume:
+          nocopy: true
+          subpath: projects/${AGENTIC_PROJECT_ID:?Set a unique AGENTIC_PROJECT_ID}/commandhistory
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.claude
+        volume:
+          nocopy: true
+          subpath: projects/${AGENTIC_PROJECT_ID:?Set a unique AGENTIC_PROJECT_ID}/claude
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.codex
+        volume:
+          nocopy: true
+          subpath: projects/${AGENTIC_PROJECT_ID:?Set a unique AGENTIC_PROJECT_ID}/codex
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.agents
+        volume:
+          nocopy: true
+          subpath: projects/${AGENTIC_PROJECT_ID:?Set a unique AGENTIC_PROJECT_ID}/agents
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.agents/skills
+        volume:
+          nocopy: true
+          subpath: shared/skills
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.agentic-profile
+        volume:
+          nocopy: true
+          subpath: shared/profile
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.gemini
+        volume:
+          nocopy: true
+          subpath: projects/${AGENTIC_PROJECT_ID:?Set a unique AGENTIC_PROJECT_ID}/agy
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.local/share/keyrings
+        volume:
+          nocopy: true
+          subpath: shared/keyrings
       - ${LOCAL_WORKSPACE_FOLDER:-.}/..:/workspace
     environment:
       CLAUDE_CONFIG_DIR: /home/node/.claude
@@ -33,20 +73,11 @@ services:
       ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
 
+      AGENTIC_DESIGN_EFFORT: ${AGENTIC_DESIGN_EFFORT:-medium}
+      AGENTIC_REVIEW_EFFORT: ${AGENTIC_REVIEW_EFFORT:-max}
+      AGENTIC_GEMINI_EFFORT: ${AGENTIC_GEMINI_EFFORT:-high}
+
 volumes:
-  claude-code-bashhistory:
-  claude-code-config:
-  codex-config:
-  codex-agents:
-  antigravity-config:
-  # Fixed-name external volumes are scoped to the trusted local Docker host,
-  # not to a Compose project; compose down -v cannot delete them.
-  antigravity-keyrings:
+  agentic-storage:
     external: true
-    name: ${AGENTIC_KEYRINGS_VOLUME:-agentic-devcontainer-keyrings}
-  agentic-profile:
-    external: true
-    name: ${AGENTIC_PROFILE_VOLUME:-agentic-devcontainer-profile}
-  agentic-global-skills:
-    external: true
-    name: ${AGENTIC_SKILLS_VOLUME:-agentic-devcontainer-skills}
+    name: ${AGENTIC_STORAGE_VOLUME:-agentic-devcontainer-state}
