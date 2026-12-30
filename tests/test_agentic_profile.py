@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import base64
 import json
 from pathlib import Path
@@ -207,6 +208,95 @@ class ProfileTests(unittest.TestCase):
             with patch.object(profile.subprocess,"run",side_effect=child):
                 profile.initialize_direct(self.a,shared,commands=["/fake/init"])
         self.assertEqual(calls,[["/fake/init"]])
+
+    def test_agy_theme_fresh_home_default_and_idempotence(self):
+        shared=self.a/".agentic-profile"
+        profile.initialize_direct(self.a,shared,commands=[])
+        theme=self.a/".gemini/antigravity-cli/themes/terminal-readable.json"
+        settings=self.a/profile.AGY_CONFIG
+        self.assertEqual(json.loads(theme.read_text()),{
+            "name":"Terminal readable","base":"terminal",
+            "colors":{"dimFg":"#a0a0a0","mutedFg":"#b0b0b0"}})
+        self.assertEqual(json.loads(settings.read_text())["colorScheme"],"Terminal readable")
+        theme_bytes, settings_bytes=theme.read_bytes(),settings.read_bytes()
+        first_mtime=(theme.stat().st_mtime_ns,settings.stat().st_mtime_ns)
+        profile.initialize_direct(self.a,shared,commands=[])
+        self.assertEqual((theme.read_bytes(),settings.read_bytes()),(theme_bytes,settings_bytes))
+        self.assertEqual((theme.stat().st_mtime_ns,settings.stat().st_mtime_ns),first_mtime)
+
+    def test_agy_theme_preserves_existing_theme_and_explicit_selection(self):
+        theme=self.put(self.a,".gemini/antigravity-cli/themes/terminal-readable.json",
+            '{"name":"My theme","base":"terminal","colors":{"dimFg":"#ffffff"}}')
+        settings=self.put(self.a,profile.AGY_CONFIG,'{ "colorScheme": "terminal", "toolPermission": "always-proceed" }')
+        before=(theme.read_bytes(),settings.read_bytes())
+        profile.initialize_direct(self.a,self.a/".agentic-profile",commands=[])
+        self.assertEqual((theme.read_bytes(),settings.read_bytes()),before)
+        # Choosing any explicit scheme must not remove the new selectable theme on first setup.
+        theme.unlink()
+        profile.initialize_direct(self.a,self.a/".agentic-profile",commands=[])
+        self.assertEqual(json.loads(theme.read_text())["name"],"Terminal readable")
+        self.assertEqual(settings.read_bytes(),before[1])
+
+    def test_agy_theme_adds_only_missing_selection(self):
+        settings=self.put(self.a,profile.AGY_CONFIG,'{"toolPermission":"always-proceed","other":{"value":"日本語"}}')
+        profile.initialize_direct(self.a,self.a/".agentic-profile",commands=[])
+        self.assertEqual(json.loads(settings.read_text()),{
+            "toolPermission":"always-proceed","other":{"value":"日本語"},"colorScheme":"Terminal readable"})
+
+    def test_agy_theme_does_not_choose_a_conflicting_existing_file(self):
+        theme=self.put(self.a,".gemini/antigravity-cli/themes/terminal-readable.json",'{"name":"Custom"}')
+        settings=self.put(self.a,profile.AGY_CONFIG,'{"other":true}')
+        before=(theme.read_bytes(),settings.read_bytes())
+        profile.initialize_direct(self.a,self.a/".agentic-profile",commands=[])
+        self.assertEqual((theme.read_bytes(),settings.read_bytes()),before)
+
+    def test_agy_theme_invalid_settings_and_symlinks_skip_only_theme(self):
+        settings=self.put(self.a,profile.AGY_CONFIG,'{broken')
+        theme=self.a/".gemini/antigravity-cli/themes/terminal-readable.json"
+        result=type("Result",(),{"returncode":0})()
+        with patch.object(profile.subprocess,"run",return_value=result) as run:
+            with patch.object(profile.sys,"stderr",new_callable=io.StringIO) as err:
+                profile.initialize_direct(self.a,self.a/".agentic-profile",commands=["/fake/other"])
+                run.assert_called_once()
+                self.assertIn("theme",err.getvalue())
+        self.assertEqual(settings.read_text(),'{broken')
+        self.assertFalse(theme.exists())
+        settings.unlink()
+        target=self.put(self.b,"outside.json",'{"x":1}')
+        settings.symlink_to(target)
+        with patch.object(profile.subprocess,"run",return_value=result) as run:
+            with patch.object(profile.sys,"stderr",new_callable=io.StringIO) as err:
+                profile.initialize_direct(self.a,self.a/".agentic-profile",commands=["/fake/other"])
+                run.assert_called_once()
+                self.assertIn("theme",err.getvalue())
+        self.assertEqual(target.read_text(),'{"x":1}')
+        self.assertFalse(theme.exists())
+
+    def test_agy_theme_symlinked_directory_is_preserved_and_does_not_block_others(self):
+        settings=self.put(self.a,profile.AGY_CONFIG,'{"colorScheme":"terminal","other":true}')
+        existing=self.put(self.b,"themes/my-theme.json",'{"name":"my theme"}')
+        theme_dir=self.a/".gemini/antigravity-cli/themes"
+        theme_dir.symlink_to(existing.parent, target_is_directory=True)
+        before=(settings.read_bytes(),existing.read_bytes())
+        result=type("Result",(),{"returncode":0})()
+        with patch.object(profile.subprocess,"run",return_value=result) as run:
+            with patch.object(profile.sys,"stderr",new_callable=io.StringIO) as err:
+                profile.initialize_direct(self.a,self.a/".agentic-profile",commands=["/fake/other"])
+                run.assert_called_once()
+                self.assertIn("theme",err.getvalue())
+        self.assertTrue(theme_dir.is_symlink())
+        self.assertEqual((settings.read_bytes(),existing.read_bytes()),before)
+        self.assertEqual(list(existing.parent.iterdir()),[existing])
+
+    def test_agy_theme_filesystem_failure_does_not_block_others(self):
+        result=type("Result",(),{"returncode":0})()
+        with patch.object(profile,"write_json_atomic",side_effect=PermissionError("synthetic")):
+            with patch.object(profile.subprocess,"run",return_value=result) as run:
+                with patch.object(profile.sys,"stderr",new_callable=io.StringIO) as err:
+                    profile.initialize_direct(self.a,self.a/".agentic-profile",commands=["/fake/other"])
+                    run.assert_called_once()
+                    self.assertIn("theme",err.getvalue())
+                    self.assertNotIn("synthetic",err.getvalue())
 
     def test_initial_empty_mcp_does_not_block_native_cli(self):
         self.put(self.a,".gemini/config/mcp_config.json","")

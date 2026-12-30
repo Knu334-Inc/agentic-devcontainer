@@ -72,7 +72,9 @@ bash .devcontainer/init-agentic-storage.sh --migrate
 
 GNOME Keyring は別個のD-Busデーモンによる同じ暗号化ファイルへの同時書き込みを避けるため、共有ボリュームにつき一つの `agentic-session` を維持する。別リポジトリでAntigravityを起動する際は先に旧シェルを終了する。Claude/Codexのfile認証と役割呼び出しはこのプロバイダーロックに依存しない。
 
-不足Skill・Context7・statuslineの初期化だけを排他にする。通常CLIは同じ共有ロックを取得しながら並行利用できる。CLIが稼働中なら初期化を延期するので設定の読取り・書換えが重ならない。既存の設定を上書きしない。初期化を保留した場合は他CLIの設定変更を終えてから `init-agentic-profile.sh` を再実行する。
+不足Skill・Context7・statusline・Antigravityテーマの初期化だけを排他にする。通常CLIは同じ共有ロックを取得しながら並行利用できる。CLIが稼働中なら初期化を延期するので設定の読取り・書換えが重ならない。既存の設定を上書きしない。初期化を保留した場合は他CLIの設定変更を終えてから `init-agentic-profile.sh` を再実行する。
+
+Antigravity CLI 1.6.1以降向けの `Terminal readable` は、ターミナルの配色を使ったまま補助文字（dimFg/mutedFg）を明るくするテーマ。共有ホームの `~/.gemini/antigravity-cli/themes/terminal-readable.json` に未作成時のみ用意し、`settings.json` の `colorScheme` が未指定でテーマが標準の内容なら初期値にする。既に選択しているテーマや同名ファイルの内容は変更しない。異常な設定やシンボリックリンクなど、安全に初期設定できない場合はテーマだけ警告してスキップし、他の初期化は続ける。切替はCLI内の `/theme` から行える。[公式のテーマ設定](https://antigravity.google/docs/themes/?tab=cli)。
 
 ### Playwright のブラウザキャッシュ
 

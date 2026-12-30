@@ -10,11 +10,18 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 import tomlkit
 
 CODEX_CONFIG = ".codex/config.toml"
 AGY_CONFIG = ".gemini/antigravity-cli/settings.json"
+AGY_THEME = ".gemini/antigravity-cli/themes/terminal-readable.json"
+AGY_READABLE_THEME = {
+    "name": "Terminal readable",
+    "base": "terminal",
+    "colors": {"dimFg": "#a0a0a0", "mutedFg": "#b0b0b0"},
+}
 
 
 class ProfileError(Exception):
@@ -181,6 +188,48 @@ def run_native(provider, args, home, binary, lock):
     return result.returncode
 
 
+def write_json_atomic(path, data, *, create_only=False):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=".agentic-theme-", dir=path.parent)
+    staging = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as writer:
+            json.dump(data, writer, ensure_ascii=False, indent=2)
+            writer.write("\n")
+        if create_only:
+            # Install without replacing any user file, including if it appeared
+            # after the initial existence check.
+            os.link(staging, path)
+        else:
+            os.replace(staging, path)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def initialize_agy_theme(home):
+    """Seed an optional native scheme; keep every explicit user selection."""
+    config = safe_path(home, AGY_CONFIG)
+    theme = safe_path(home, AGY_THEME)
+    config_existed = config.exists()
+    if config_existed and not config.is_file():
+        raise ProfileError("Antigravity settings must be a regular file.")
+    settings = read_json_object(config)
+    if not theme.exists():
+        write_json_atomic(theme, AGY_READABLE_THEME, create_only=True)
+    # Never edit a user's existing theme. If it conflicts with ours, do not
+    # select it as the default either.
+    if "colorScheme" in settings or not theme.is_file():
+        return
+    try:
+        matches = read_json_object(theme) == AGY_READABLE_THEME
+    except ProfileError:
+        return
+    if not matches:
+        return
+    settings["colorScheme"] = AGY_READABLE_THEME["name"]
+    write_json_atomic(config, settings, create_only=not config_existed)
+
+
 def initialize_direct(home, shared, commands=None):
     if commands is None:
         commands = ["/usr/local/bin/init-playwright-cli.sh",
@@ -193,6 +242,13 @@ def initialize_direct(home, shared, commands=None):
     env["PATH"]=os.pathsep.join(p for p in env.get("PATH",os.defpath).split(os.pathsep)
                                   if Path(p).resolve() != Path("/opt/agentic/bin"))
     with profile_lock("initialize", shared) as lock:
+        try:
+            initialize_agy_theme(home)
+        except (ProfileError, OSError):
+            # Appearance is optional; preserve unusual user-owned locations
+            # and do not block the unrelated skill/statusline initializers.
+            print("Antigravity theme setup skipped; existing settings were preserved.",
+                  file=sys.stderr)
         for command in commands:
             result = subprocess.run([command], check=False,
                                     env=env, pass_fds=(lock.fileno(),))
