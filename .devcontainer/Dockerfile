@@ -3,10 +3,10 @@ FROM ${IMAGEARCH:-arm64v8/}node:26-trixie-slim AS playwright-cache-preparer
 
 # The prefetch image has no AI clients, project source or authentication.
 # Both build targets share this exact Playwright CLI installation.
-ARG PLAYWRIGHT_CLI_VERSION=0.1.27
+ARG PLAYWRIGHT_CLI_VERSION=latest
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates util-linux && \
   apt-get clean && rm -rf /var/lib/apt/lists/* && \
-  npm install -g "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}"
+  npm install -g --prefer-online "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}"
 COPY init-playwright-browser.sh /usr/local/bin/
 RUN chmod 0755 /usr/local/bin/init-playwright-browser.sh && \
   mkdir -p /home/node/.cache && \
@@ -16,8 +16,18 @@ ENV PLAYWRIGHT_BROWSERS_PATH="/home/node/.cache/agentic-playwright-current"
 ENV PLAYWRIGHT_SKIP_BROWSER_GC=1
 USER node
 
-FROM playwright-cache-preparer AS devcontainer
+FROM ${IMAGEARCH:-arm64v8/}node:26-trixie-slim AS devcontainer
 USER root
+
+# Consume the exact Playwright installation built by Compose's helper
+# service. No second npm resolution, even if the latest tag moves.
+COPY --from=playwright-cache-image /usr/local/lib/node_modules/@playwright/cli /usr/local/lib/node_modules/@playwright/cli
+RUN ln -s ../lib/node_modules/@playwright/cli/playwright-cli.js /usr/local/bin/playwright-cli && \
+  mkdir -p /home/node/.cache && \
+  ln -s "/home/node/.cache/agentic-playwright/linux-$(uname -m)" /home/node/.cache/agentic-playwright-current && \
+  chown -R node:node /home/node/.cache
+ENV PLAYWRIGHT_BROWSERS_PATH="/home/node/.cache/agentic-playwright-current"
+ENV PLAYWRIGHT_SKIP_BROWSER_GC=1
 
 ARG TZ
 ENV TZ="$TZ"

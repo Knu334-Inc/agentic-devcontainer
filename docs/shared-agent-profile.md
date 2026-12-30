@@ -64,11 +64,11 @@ AGENTIC_PROJECT_ID=redpower
 
 ブラウザのバージョン別実行ファイルとPlaywright自身のキャッシュ管理情報を固定ボリュームの `shared/playwright-browsers/linux-<arch>/` に共有する。旧PR構成で既に準備済みのプロジェクトは、新しい設定で再ビルドする前にホストで同じIDの `init-agentic-storage.sh` を再実行して新しい領域を作る。
 
-開発コンテナの外で、Composeの一時サービス `playwright-cache-init` が同じCLI版の `playwright-cli install-browser chromium` を実行する。Dockerfileでは取得用・開発用が共通ステージから分岐する。既定のPlaywright CLIは検証対象と同じ0.1.27で、`.env` の `PLAYWRIGHT_CLI_VERSION` を変更し再ビルドすれば両方のステージが同じ指定版に更新される。既存ブラウザは再取得せず、新しい改訂版が必要な場合だけ取得する。アーキテクチャごとにインストールを直列化し、`PLAYWRIGHT_SKIP_BROWSER_GC=1` で別プロジェクトが使う旧版を保持する。不要版の手動削除は利用中のコンテナがないことを確認した後に行う。
+開発コンテナの外で、Composeの一時サービス `playwright-cache-init` が同じCLI版の `playwright-cli install-browser chromium` を実行する。取得用の小さなイメージだけビルドキャッシュを無効にし、再ビルド時に npm の latest を取得する。開発用イメージは Compose の `additional_contexts` で取得用イメージからインストール済みCLIと依存をコピーするので、npmのlatestを二重解決しない。既定は `PLAYWRIGHT_CLI_VERSION=latest`（固定版にしたい場合は `.env` で0.1.27等を指定）。既に0.1.27を明示設定していた場合はlatestへ変更する。通常の起動・再接続だけでは更新せず、VS CodeのRebuild Containerまたは全サービスの `docker compose -f .devcontainer/docker-compose.yml build` で更新する。個別に取得サービスだけを再ビルドせず、両者を一緒に更新する。Composeのservice build context対応が必要。既存ブラウザは再取得せず、新しい改訂版が必要な場合だけ取得する。アーキテクチャごとにインストールを直列化し、`PLAYWRIGHT_SKIP_BROWSER_GC=1` で別プロジェクトが使う旧版を保持する。不要版の手動削除は利用中のコンテナがないことを確認した後に行う。
 
 取得専用コンテナは別ネットワーク、読み取り専用ルート、全capability削除で起動し、共通ブラウザキャッシュ以外のボリューム・リポジトリ・認証はマウントしない。ダウンロード中は開発コンテナがまだ起動しておらず、開発側のfirewallにCDN許可を追加したり設定を遅らせたりしない。取得に失敗した場合もComposeの任意依存設定により警告付きで開発コンテナを起動できる。ログは `docker compose -f .devcontainer/docker-compose.yml logs playwright-cache-init` で確認し、必要に応じて同じサービスを再実行する。
 
-Playwright のregistry管理用 `.links` やDashboard/Inspector UIの設定（`.settings`）も同じキャッシュに保存され得る。通常の閲覧ページのログイン Cookie、永続ブラウザプロファイル、ページ履歴、テスト結果は共有キャッシュの対象外。従来どおり動作に必要なOSライブラリは開発用 Docker イメージに入れる（同じCLIに依存するPlaywright版で install-deps）。初期化は未設定時のみ `~/.playwright/cli.config.json` に bundled Chromium を既定として設定する。既存のユーザー設定は上書きしない。
+Playwright のregistry管理用 `.links` やDashboard/Inspector UIの設定（`.settings`）も同じキャッシュに保存され得る。通常の閲覧ページのログイン Cookie、永続ブラウザプロファイル、ページ履歴、テスト結果は共有キャッシュの対象外。従来どおり動作に必要なOSライブラリは開発用 Docker イメージに入れる（取得用イメージと同じCLIに依存するPlaywright版で install-deps）。初期化は未設定時のみ `~/.playwright/cli.config.json` に bundled Chromium を既定として設定する。既存のユーザー設定は上書きしない。
 
 ### 既存データの移行・競合
 

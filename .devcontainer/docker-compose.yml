@@ -6,10 +6,11 @@ services:
       context: .
       dockerfile: Dockerfile
       target: devcontainer
+      additional_contexts:
+        playwright-cache-image: service:playwright-cache-init
       args:
         TZ: "${TZ:-Asia/Tokyo}"
         IMAGEARCH: ${IMAGEARCH:-arm64v8/}
-        PLAYWRIGHT_CLI_VERSION: ${PLAYWRIGHT_CLI_VERSION:-0.1.27}
         GIT_DELTA_VERSION: "0.18.2"
         ZSH_IN_DOCKER_VERSION: "1.2.0"
     depends_on:
@@ -100,9 +101,12 @@ services:
       context: .
       dockerfile: Dockerfile
       target: playwright-cache-preparer
+      # Only this small build resolves the current npm dist-tag. The main
+      # image copies the exact installed package through the service context.
+      no_cache: true
       args:
         IMAGEARCH: ${IMAGEARCH:-arm64v8/}
-        PLAYWRIGHT_CLI_VERSION: ${PLAYWRIGHT_CLI_VERSION:-0.1.27}
+        PLAYWRIGHT_CLI_VERSION: ${PLAYWRIGHT_CLI_VERSION:-latest}
     command: /usr/local/bin/init-playwright-browser.sh
     user: "${AGENTIC_STORAGE_UID:-1000}:${AGENTIC_STORAGE_GID:-1000}"
     working_dir: /tmp

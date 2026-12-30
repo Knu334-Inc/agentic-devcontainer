@@ -143,6 +143,19 @@ elif name=="ip": print("172.18.0.0/16 dev eth0")
                     self.assertIn("iptables -D OUTPUT -p tcp --dport 443 -d "+ip+" -j ACCEPT",calls)
                 self.assertIn("iptables -A OUTPUT -m set --match-set allowed-domains dst -j ACCEPT",calls)
 
+    def test_latest_cli_has_single_install_and_shared_build_artifact(self):
+        compose=(ROOT/"docker-compose.yml").read_text()
+        main,helper=compose.split("\n  playwright-cache-init:\n")
+        dockerfile=(ROOT/"Dockerfile").read_text()
+        self.assertIn("no_cache: true",helper)
+        self.assertIn("PLAYWRIGHT_CLI_VERSION: ${PLAYWRIGHT_CLI_VERSION:-latest}",helper)
+        self.assertNotIn("PLAYWRIGHT_CLI_VERSION:",main)
+        self.assertIn("playwright-cache-image: service:playwright-cache-init",main)
+        self.assertIn("ARG PLAYWRIGHT_CLI_VERSION=latest",dockerfile)
+        self.assertEqual(dockerfile.count('npm install -g --prefer-online "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}"'),1)
+        self.assertIn("COPY --from=playwright-cache-image /usr/local/lib/node_modules/@playwright/cli",dockerfile)
+        self.assertIn("PLAYWRIGHT_CLI_VERSION=latest",(ROOT/".env.sample").read_text())
+
     def test_cache_sidecar_has_no_workspace_or_auth_mounts(self):
         compose=(ROOT/"docker-compose.yml").read_text()
         main,rest=compose.split("\n  playwright-cache-init:\n")
@@ -160,7 +173,7 @@ elif name=="ip": print("172.18.0.0/16 dev eth0")
         self.assertIn("required: false",main)
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("AS playwright-cache-preparer",dockerfile)
-        self.assertIn("FROM playwright-cache-preparer AS devcontainer",dockerfile)
+        self.assertIn("COPY --from=playwright-cache-image",dockerfile)
         self.assertNotIn("RUN playwright-cli install-browser chromium",dockerfile)
 
 if __name__ == "__main__":
