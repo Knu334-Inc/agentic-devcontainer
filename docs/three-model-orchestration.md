@@ -10,7 +10,7 @@
 
 ## 初回セットアップ
 
-1. DevContainer を再ビルドする。既存の Claude/Codex のボリュームはそのまま、新しい `antigravity-config` と `antigravity-keyrings` ボリュームを追加する。
+1. 最初にホストで [共通プロファイルの外部ボリューム](shared-agent-profile.md) を用意し、DevContainer を再ビルドする。CLI の会話・セッション用ボリュームはリポジトリ単位、認証とグローバル設定は共通になる。
 2. Linux の Secret Service を利用するため、コンテナのターミナルで次を実行する。パスワードはログインキーチェーンの新規作成・解除に使うローカルのパスワード。Google のパスワードではない。空のパスワードやファイルへの平文保存は使わない。
 
    ```bash
@@ -29,7 +29,7 @@
 
    ブラウザでの認証はホスト側で行う。Google AI Pro/Ultra 等で Neon が利用可能か、Claude と Codex でも指定モデル・推論レベルが利用可能か確認する。Codex のブラウザ認証が難しい場合は `codex login --device-auth` を利用できる環境で試す。API への自動フォールバックは構成しない。各サービスの利用枠・追加利用料金は契約に従う。
 
-4. Antigravity の公式プラグイン導入手順で Superpowers をインストールする（初回のみ）。
+4. Antigravity の公式プラグイン導入手順で Superpowers をインストールする（共有プロファイルごとに初回のみ。既に共有側に存在する場合は不要）。
 
    ```bash
    agy plugin install https://github.com/obra/superpowers
@@ -53,10 +53,10 @@
 ## 検証
 
 ```bash
-python3 -m unittest discover -s tests -v
+~/.local/share/agentic-profile-venv/bin/python -m unittest discover -s tests -v
 ```
 
-模擬 CLI によりモデル指定・読取専用・明示 resume・認証拒否・異常終了・矛盾したレビューの拒否を検査する。Docker ビルド後は実際のアカウントで `agy login --status`・`agy models`、通常の Claude/Codex ログイン状態、専用 Skill の発見、短い設計とレビューの試行を確認する。模擬試験は実際のプロバイダー認証や実モデルの応答を保証しない。
+模擬 CLI によりモデル指定・読取専用・明示 resume・認証拒否・異常終了・矛盾したレビューの拒否を検査する。さらに2つの仮想リポジトリで共有プロファイルの同期・競合・信頼設定と会話の分離も検査する。Docker ビルド後は実際のアカウントで `agy login --status`・`agy models`、通常の Claude/Codex ログイン状態、専用 Skill の発見、短い設計とレビューの試行を確認する。模擬試験は実際のプロバイダー認証や実モデルの応答を保証しない。
 
 ## 参考
 

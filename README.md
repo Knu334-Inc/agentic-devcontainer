@@ -7,6 +7,8 @@ Claude Code・Codex CLI 両方から Context7 を利用可能。
 
 Antigravity から Superpowers を使い、Gemini 4 Neon (xhigh) で進行、Claude Opus 5.6 (max) で設計、GPT-6.3 Astra (max) で独立レビューするオプション構成も利用可能。初回認証と使い方は [3 モデル構成](docs/three-model-orchestration.md) を参照。
 
+認証とグローバル設定は同じDockerホストの信頼できるリポジトリ間で共有し、会話・セッション・信頼設定はプロジェクトごとに保持する。初回のみ [共有プロファイルの外部ボリューム作成手順](docs/shared-agent-profile.md) を実行する。
+
 ## 前提要件
 
 - [Docker](https://www.docker.com/ja-jp/) がインストール済みであること

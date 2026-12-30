@@ -34,6 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   dbus \
   gnome-keyring \
   libsecret-1-0 \
+  util-linux \
   && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Generate the Japanese UTF-8 locale used by the shell and CLI tools.
@@ -68,7 +69,11 @@ RUN mkdir -p /workspace /home/node/.claude && \
   chown -R node:node /workspace /home/node/.agents && \
   mkdir -p /home/node/.gemini /home/node/.local/share/keyrings && \
   chown -R node:node /home/node/.gemini /home/node/.local && \
-  chmod 0700 /home/node/.gemini /home/node/.local/share/keyrings
+  chmod 0700 /home/node/.gemini /home/node/.local/share/keyrings && \
+  mkdir -p /home/node/.agentic-profile /home/node/.agents/skills && \
+  touch /home/node/.agentic-profile/.volume-layout-v1 /home/node/.local/share/keyrings/.volume-layout-v1 /home/node/.agents/skills/.volume-layout-v1 && \
+  chown -R node:node /home/node/.agentic-profile /home/node/.local/share/keyrings /home/node/.agents/skills && \
+  chmod 0700 /home/node/.agentic-profile /home/node/.agents/skills
 
 WORKDIR /workspace
 
@@ -100,7 +105,12 @@ COPY init-statusline.sh /usr/local/bin/
 COPY statusline.sh /usr/local/lib/claude-statusline.sh
 COPY agentic-role.py /usr/local/bin/agentic-role
 COPY agentic-session.sh /usr/local/bin/agentic-session
-RUN chmod 0755 /usr/local/bin/agentic-role /usr/local/bin/agentic-session
+COPY agentic-profile.py /usr/local/lib/agentic-profile.py
+COPY init-agentic-profile.sh /usr/local/bin/init-agentic-profile.sh
+RUN chmod 0755 /usr/local/bin/agentic-role /usr/local/bin/agentic-session /usr/local/bin/init-agentic-profile.sh /usr/local/lib/agentic-profile.py && \
+  mkdir -p /opt/agentic/bin && \
+  ln -s /usr/local/lib/agentic-profile.py /usr/local/bin/agentic-profile && \
+  for cli in claude codex agy; do ln -s /usr/local/lib/agentic-profile.py "/opt/agentic/bin/$cli"; done
 RUN chmod +x /usr/local/bin/init-firewall.sh /usr/local/bin/init-context7.sh /usr/local/bin/init-git.sh /usr/local/bin/init-playwright-cli.sh /usr/local/bin/init-statusline.sh /usr/local/lib/claude-statusline.sh && \
   echo "node ALL=(root) NOPASSWD: /usr/local/bin/init-firewall.sh" > /etc/sudoers.d/node-firewall && \
   chmod 0440 /etc/sudoers.d/node-firewall
@@ -151,3 +161,9 @@ ENV PATH="/home/node/.local/bin:${PATH}"
 ARG PYTHON_VERSION=3.13
 RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh && \
   uv python install "${PYTHON_VERSION}" --default
+
+# The profile helper has its own Python environment, not the project interpreter.
+RUN uv venv --python "${PYTHON_VERSION}" "$HOME/.local/share/agentic-profile-venv" && \
+  uv pip install --python "$HOME/.local/share/agentic-profile-venv/bin/python" tomlkit==0.13.3 && \
+  echo 'export PATH="/opt/agentic/bin:$HOME/.local/bin:$PATH"' >> ~/.zshrc
+ENV PATH="/opt/agentic/bin:${PATH}"

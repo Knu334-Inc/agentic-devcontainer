@@ -18,6 +18,8 @@ services:
       - claude-code-config:/home/node/.claude
       - codex-config:/home/node/.codex
       - codex-agents:/home/node/.agents
+      - agentic-global-skills:/home/node/.agents/skills
+      - agentic-profile:/home/node/.agentic-profile
       - antigravity-config:/home/node/.gemini
       - antigravity-keyrings:/home/node/.local/share/keyrings
       - ${LOCAL_WORKSPACE_FOLDER:-.}/..:/workspace
@@ -37,4 +39,14 @@ volumes:
   codex-config:
   codex-agents:
   antigravity-config:
+  # Fixed-name external volumes are scoped to the trusted local Docker host,
+  # not to a Compose project; compose down -v cannot delete them.
   antigravity-keyrings:
+    external: true
+    name: ${AGENTIC_KEYRINGS_VOLUME:-agentic-devcontainer-keyrings}
+  agentic-profile:
+    external: true
+    name: ${AGENTIC_PROFILE_VOLUME:-agentic-devcontainer-profile}
+  agentic-global-skills:
+    external: true
+    name: ${AGENTIC_SKILLS_VOLUME:-agentic-devcontainer-skills}
