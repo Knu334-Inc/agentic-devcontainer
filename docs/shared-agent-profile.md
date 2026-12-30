@@ -11,6 +11,7 @@ Docker ホストごと（信頼境界ごと）に固定名の外部ボリュー�
 | `shared/profile` | `~/.agentic-profile` | 同期対象の認証・設定 |
 | `shared/keyrings` | `~/.local/share/keyrings` | 暗号化キーチェーン |
 | `shared/skills` | `~/.agents/skills` | 共通 Skills |
+| `shared/playwright-browsers` | `~/.cache/agentic-playwright` | Chromium等のバージョン別のブラウザ本体（CPUアーキテクチャ別） |
 | `projects/<ID>/claude` | `~/.claude` | リポジトリ固有 |
 | `projects/<ID>/codex` | `~/.codex` | リポジトリ固有 |
 | `projects/<ID>/agy` | `~/.gemini` | リポジトリ固有 |
@@ -25,7 +26,7 @@ Docker Engine と Compose は volume subpath をサポートする版が必要�
 bash .devcontainer/init-agentic-storage.sh redpower
 ```
 
-このコマンドは共通ボリュームを作成し、対象リポジトリのサブディレクトリだけを準備する。同じコマンドを再実行してもデータは上書きしない。作成時の UID/GID は node の標準値 1000:1000。Linux で DevContainer の node UID/GID を変更する場合は `AGENTIC_STORAGE_UID` と `AGENTIC_STORAGE_GID` を実際の値に合わせる。同じ共有ボリュームでは同じ UID/GID を使う。既存領域の所有者やモードが異なる場合は自動変更せず失敗する。
+このコマンドは共通ボリュームを作成し、対象リポジトリのサブディレクトリと必要な共通領域を準備する。同じコマンドを再実行してもデータは上書きしない。作成時の UID/GID は node の標準値 1000:1000。Linux で DevContainer の node UID/GID を変更する場合は `AGENTIC_STORAGE_UID` と `AGENTIC_STORAGE_GID` を実際の値に合わせる。同じ共有ボリュームでは同じ UID/GID を使う。既存領域の所有者やモードが異なる場合は自動変更せず失敗する。
 
 出力された2行を既存の `.devcontainer/.env` に設定する（自動上書きしない）。
 
@@ -57,7 +58,15 @@ AGENTIC_PROJECT_ID=redpower
 
 ### 同時実行の制限
 
-トークンの更新競合を防ぐため、同じプロバイダーの foreground CLI は共有プロファイルにつき1つずつ。Neon・Opus・Astra のように別プロバイダーは同時利用できる。共有キーチェーンは `agentic-session` 1つずつ（別のリポジトリへ移るときは以前のシェルを終了）。認証の再発行を避けるため、デタッチ型サーバー・バックグラウンドCLIや実バイナリの直接起動を共有モードで併用しない。Antigravity は standalone、Codex は no-daemon を使う。
+トークンの更新競合を防ぐため、同じプロバイダーの foreground CLI は共有プロファイルにつき1つずつ。Neon・Opus・Astra のように別プロバイダーは同時利用できる。共有キーチェーンは `agentic-session` 1つずつ（別のリポジトリへ移るときは以前のシェルを終了）。認証の再発行を避けるため、デタッチ型サーバー・バックグラウンドCLIや実バイナリの直接起動を共有モードで併用しない。Antigravity は standalone、Codex は no-daemon を使う。Claude/Antigravity の foreground Remote Control は tmux 内で利用可能。親プロセスが生きている間に同じCLIを別途起動することはできないため、例えば Claude の Remote Control が動いている間は Neon から別の Claude 設計呼び出しができない。詳しくは [起動手順](three-model-orchestration.md#remote-control-を使う) を参照。
+
+### Playwright のブラウザキャッシュ
+
+ブラウザ実体のみを固定ボリュームの `shared/playwright-browsers/linux-<arch>/` に共有する。旧PR構成で既に準備済みのプロジェクトは、新しい設定で再ビルドする前にホストで同じIDの `init-agentic-storage.sh` を再実行して新しい領域を作る。
+
+DevContainer の起動時に `playwright-cli install-browser chromium` で現在のCLIが必要とする改訂版を確認する。すでに利用可能なら再ダウンロードせず、新しい版が必要になった場合のみ取得する。別アーキテクチャ・別版のブラウザを使い回さず、インストール時だけ同じアーキテクチャのロックを取得する。`PLAYWRIGHT_SKIP_BROWSER_GC=1` により別コンテナが使っている旧版も保持する。不要版を削除する場合は、それを使うコンテナがないことを確認してから手動で整理する。
+
+ブラウザのログイン Cookie、永続プロファイル、ページ履歴、テスト結果は共有キャッシュの対象外。従来どおり依存ライブラリは Docker イメージにインストールする。ブラウザ取得は従来のビルド中から firewall 設定直前の起動時へ移したため、恒久的な CDN 許可は増やさない。取得に失敗した場合は警告を表示して firewall と残りの初期化を実行する。必要なブラウザが取得できるまでは Playwright が未準備となる（他のCLIは利用可能）。ネットワークが利用できる状態で再作成して再試行する。
 
 ### 既存データの移行・競合
 

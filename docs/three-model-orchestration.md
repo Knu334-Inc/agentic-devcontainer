@@ -41,6 +41,25 @@
 
 5. あとは Neon に「Superpowers を使って機能を設計・実装して」と依頼する。設計案と計画案は Opus、独立レビューは Astra、実装管理とユーザー承認は Neon が担当する。権限ダイアログが出た場合、内容を確認して該当 helper の実行だけを許可する。ネストした CLI が Antigravity の sandbox 内からネットワークや認証情報にアクセスできない場合も、必要なコマンドだけを個別に許可し、firewall や sandbox を一律に無効化しない。
 
+## Remote Control を使う
+
+tmux の **中で** CLI の foreground セッションを起動しておく。tmux のデタッチならターミナル接続が切れてもCLIが生き続ける。コンテナの停止・再作成までは継続できない。
+
+```bash
+tmux new -s neon
+# ここから tmux の pane 内で実行
+agentic-session
+agentic-neon --remote-control
+```
+
+表示された Remote Control の案内で同じGoogleアカウントから接続する。既存の対話中は `/remote-control` でも接続できる。tmuxをデタッチするときはCtrl+Bの後にD、再接続は `tmux attach -t neon`。D-Busとキーチェーンを保持するため、`agentic-session` の中でデタッチするtmuxを新規起動する順序にしない。
+
+Claude Code 単体でも同様に tmux の中で `claude --remote-control`（既存セッション内では `/remote-control`）を実行でき、foreground の `claude remote-control` サーバーモードも利用できる。公式の claude.ai サブスクリプションログインと直接の Anthropic API 接続が必要。プロキシやAPIキーを設定している場合はRemote Control起動前に外しておく。各CLIは従来のユーザー承認・接続手順に従う。
+
+共有認証の更新競合を防ぐロックはCLIプロセス終了まで保持する。同じプロバイダーのRemote Controlと別呼び出しを同時使用することはできない。Antigravity の常駐デーモン `agy remote-control start` と共有ローカルサーバーは対象外。リモート接続を切ってCLIを正常終了した後は、必要に応じて再開する。接続そのものは各アカウントで実動作を確認する必要がある。
+
+参考: [Antigravity Remote Control](https://antigravity.google/docs/remote-control/?tab=cli)・[Claude Code Remote Control](https://code.claude.com/docs/en/remote-control)
+
 ## 推論強度の変更
 
 `.devcontainer/.env` の次の値で既定を変更し、コンテナを再作成すると反映される。

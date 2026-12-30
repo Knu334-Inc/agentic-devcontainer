@@ -167,12 +167,43 @@ class ProfileTests(unittest.TestCase):
 
     def test_detached_modes_are_rejected(self):
         for name, args in (("agy", ["--server=true"]), ("agy", ["server", "start"]),
-                           ("claude", ["--bg=true"]), ("claude", ["--remote-control=example"])):
+                           ("claude", ["--bg=true"]), ("agy", ["--no-server", "remote-control", "start"]),
+                           ("agy", ["--remote-control", "--hub"]), ("agy", ["--model", "gemini-4-neon", "remote-control", "start"]),
+                           ("claude", ["--remote-control", "--bg"])):
             with self.subTest(name=name, args=args):
                 with self.assertRaises(profile.ProfileError):
                     profile.foreground_args(name, args)
         self.assertIn("--no-server", profile.foreground_args("agy", ["--model", "gemini-4-neon-xhigh"]))
         self.assertIn("--no-daemon", profile.foreground_args("codex", ["exec"]))
+
+    def test_foreground_remote_control_is_allowed(self):
+        for args in (["--remote-control"], ["--rc"], ["remote-control"], ["rc"]):
+            with self.subTest(args=args):
+                self.assertEqual(profile.foreground_args("claude", args), args)
+        self.assertEqual(profile.foreground_args("agy", ["--remote-control"]),
+                         ["--no-server", "--remote-control"])
+        self.assertEqual(profile.foreground_args("agy", ["--no-server", "--remote-control"]),
+                         ["--no-server", "--remote-control"])
+
+    def test_prompt_words_do_not_become_daemon_commands(self):
+        self.assertEqual(profile.foreground_args("agy", ["-p", "remote-control"]),
+                         ["--no-server", "-p", "remote-control"])
+        self.assertEqual(profile.foreground_args("claude", ["-p", "agents"]), ["-p", "agents"])
+
+    def test_remote_control_retains_provider_lock_and_sync(self):
+        self.put(self.a, ".claude/.credentials.json", '{"token":"old"}')
+        def remote_child(args, **kwargs):
+            self.assertIn("--remote-control", args)
+            with self.assertRaises(profile.ProfileError):
+                profile.sync_profile("claude", self.b, self.shared)
+            profile.sync_profile("codex", self.b, self.shared)
+            self.put(self.a, ".claude/.credentials.json", '{"token":"new"}')
+            return type("Result", (), {"returncode": 0})()
+        with patch.object(profile.subprocess, "run", side_effect=remote_child):
+            self.assertEqual(profile.run_profile("claude", ["--remote-control"], self.a,
+                                                self.shared, Path("/fake/claude")), 0)
+        profile.sync_profile("claude", self.b, self.shared)
+        self.assertEqual((self.b/".claude/.credentials.json").read_text(), '{"token":"new"}')
 
     def test_same_provider_lock_only(self):
         with profile.profile_lock("claude", self.shared):

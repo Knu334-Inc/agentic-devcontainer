@@ -30,7 +30,7 @@ owner="$(id -u):$(id -g)"
 prepare "$root/shared" "$owner"
 prepare "$root/projects" "$owner"
 prepare "$root/projects/$project" "$owner"
-for part in profile keyrings skills; do
+for part in profile keyrings skills playwright-browsers; do
     prepare "$root/shared/$part" "$uid:$gid"
 done
 for part in claude codex agy agents commandhistory; do

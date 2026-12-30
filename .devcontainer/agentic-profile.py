@@ -323,16 +323,26 @@ def sync_profile(provider, home, shared, prefer=None):
 
 
 def foreground_args(provider, args):
-    flags = {arg.split("=", 1)[0] for arg in args if arg.startswith("-")}
+    # The explicit -- separator ends the CLI options, so a prompt may still
+    # contain words such as "server" or "remote-control".
+    cli_args = args[:args.index("--")] if "--" in args else args
+    flags = {arg.split("=", 1)[0] for arg in cli_args if arg.startswith("-")}
+    # Do not confuse explicitly supplied prompt/model/setting values with
+    # command names. Check other positional tokens even after global options.
+    value_flags = {"-p", "--print", "-m", "--model", "--effort", "--settings",
+                   "--name", "--session-id", "--resume", "--config", "-c",
+                   "--project", "--mode"}
+    words = [arg for i, arg in enumerate(cli_args) if not arg.startswith("-")
+             and (i == 0 or cli_args[i - 1] not in value_flags)]
     if provider == "agy":
-        if (flags.intersection(("--server", "--hub", "--remote-control", "--remote-agent"))
-                or (args and args[0] in ("server", "agentview", "remote-control", "acp"))):
+        if (flags.intersection(("--server", "--hub", "--remote-agent"))
+                or any(arg in ("server", "agentview", "remote-control", "acp") for arg in words)):
             raise ProfileError("Shared-profile mode uses foreground agy; detached servers are not supported.")
-        if not args or args[0].startswith("-") and args[0] not in ("--version", "-v", "--help", "-h"):
+        if "--remote-control" in flags or not args or args[0].startswith("-") and args[0] not in ("--version", "-v", "--help", "-h"):
             return ["--no-server", *args] if "--no-server" not in args else args
     if provider == "claude":
-        if (flags.intersection(("--bg", "--remote-control", "--rc", "--desktop", "--remote", "--cloud"))
-                or (args and args[0] in ("agents", "remote-control", "rc", "daemon", "respawn"))):
+        if (flags.intersection(("--bg", "--desktop", "--remote", "--cloud"))
+                or any(arg in ("agents", "daemon", "respawn") for arg in words)):
             raise ProfileError("Shared-profile mode uses foreground Claude sessions only.")
     if provider == "codex" and "--no-daemon" not in args:
         return ["--no-daemon", *args]

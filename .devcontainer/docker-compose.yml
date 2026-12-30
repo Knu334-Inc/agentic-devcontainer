@@ -62,6 +62,12 @@ services:
         volume:
           nocopy: true
           subpath: shared/keyrings
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.cache/agentic-playwright
+        volume:
+          nocopy: true
+          subpath: shared/playwright-browsers
       - ${LOCAL_WORKSPACE_FOLDER:-.}/..:/workspace
     environment:
       CLAUDE_CONFIG_DIR: /home/node/.claude

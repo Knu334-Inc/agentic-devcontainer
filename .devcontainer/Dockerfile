@@ -101,6 +101,7 @@ COPY init-firewall.sh /usr/local/bin/
 COPY init-context7.sh /usr/local/bin/
 COPY init-git.sh /usr/local/bin/
 COPY init-playwright-cli.sh /usr/local/bin/
+COPY init-playwright-browser.sh /usr/local/bin/
 COPY init-statusline.sh /usr/local/bin/
 COPY statusline.sh /usr/local/lib/claude-statusline.sh
 COPY agentic-role.py /usr/local/bin/agentic-role
@@ -112,7 +113,7 @@ RUN chmod 0755 /usr/local/bin/agentic-role /usr/local/bin/agentic-neon /usr/loca
   mkdir -p /opt/agentic/bin && \
   ln -s /usr/local/lib/agentic-profile.py /usr/local/bin/agentic-profile && \
   for cli in claude codex agy; do ln -s /usr/local/lib/agentic-profile.py "/opt/agentic/bin/$cli"; done
-RUN chmod +x /usr/local/bin/init-firewall.sh /usr/local/bin/init-context7.sh /usr/local/bin/init-git.sh /usr/local/bin/init-playwright-cli.sh /usr/local/bin/init-statusline.sh /usr/local/lib/claude-statusline.sh && \
+RUN chmod +x /usr/local/bin/init-firewall.sh /usr/local/bin/init-context7.sh /usr/local/bin/init-git.sh /usr/local/bin/init-playwright-cli.sh /usr/local/bin/init-playwright-browser.sh /usr/local/bin/init-statusline.sh /usr/local/lib/claude-statusline.sh && \
   echo "node ALL=(root) NOPASSWD: /usr/local/bin/init-firewall.sh" > /etc/sudoers.d/node-firewall && \
   chmod 0440 /etc/sudoers.d/node-firewall
 
@@ -154,8 +155,12 @@ RUN installer=$(mktemp) && \
   bash "$installer" --skip-path --skip-aliases && \
   rm "$installer" && "$HOME/.local/bin/agy" --version
 
-# Install Chromium for Playwright
-RUN playwright-cli install-browser chromium
+# Browser binaries live in a mounted cache, not in the image layers.
+# Keep Linux architectures separated on hosts that also run emulated images.
+RUN mkdir -p "$HOME/.cache" && \
+  ln -s "$HOME/.cache/agentic-playwright/linux-$(uname -m)" "$HOME/.cache/agentic-playwright-current"
+ENV PLAYWRIGHT_BROWSERS_PATH="/home/node/.cache/agentic-playwright-current"
+ENV PLAYWRIGHT_SKIP_BROWSER_GC=1
 
 # Install uv and make its managed Python available to all container shells.
 ENV PATH="/home/node/.local/bin:${PATH}"

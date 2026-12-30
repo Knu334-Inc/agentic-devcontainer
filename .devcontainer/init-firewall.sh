@@ -90,9 +90,6 @@ done < <(echo "$google_ranges" | jq -r '.prefixes[] | select(.ipv4Prefix != null
 for domain in \
     "registry.npmjs.org" \
     "api.anthropic.com" \
-    "claude.ai" \
-    "platform.claude.com" \
-    "downloads.claude.ai" \
     "raw.githubusercontent.com" \
     "codeload.github.com" \
     "marketplace.visualstudio.com" \

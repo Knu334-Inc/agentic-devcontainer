@@ -10,7 +10,7 @@ PREPARE = ROOT / "prepare-agentic-storage.sh"
 NEON = ROOT / "agentic-neon.sh"
 INIT = ROOT / "init-agentic-storage.sh"
 PROJECT_DIRS = ("claude", "codex", "agy", "agents", "commandhistory")
-SHARED_DIRS = ("profile", "keyrings", "skills")
+SHARED_DIRS = ("profile", "keyrings", "skills", "playwright-browsers")
 
 
 class StorageTests(unittest.TestCase):
@@ -98,11 +98,11 @@ if a[0] == "run":
 
     def test_compose_mounts_only_one_external_volume_with_subpaths(self):
         s = (ROOT/"docker-compose.yml").read_text()
-        self.assertEqual(s.count("source: agentic-storage\n"), 8)
-        self.assertEqual(s.count("subpath: shared/"), 3)
+        self.assertEqual(s.count("source: agentic-storage\n"), 9)
+        self.assertEqual(s.count("subpath: shared/"), 4)
         self.assertEqual(s.count("subpath: projects/"), 5)
         self.assertIn("external: true", s)
-        self.assertEqual(s.count("nocopy: true"), 8)
+        self.assertEqual(s.count("nocopy: true"), 9)
         for old in ("claude-code-config:", "codex-config:", "antigravity-config:", "codex-agents:", "claude-code-bashhistory:"):
             self.assertNotIn(old, s)
 
