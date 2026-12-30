@@ -108,13 +108,16 @@ if a[0] == "run":
 
 
 class NeonTests(unittest.TestCase):
-    def launch(self, effort=None, args=()):
+    def launch(self, effort=None, args=(), model=None):
         with tempfile.TemporaryDirectory() as d:
             fake = Path(d)/"agy"
             fake.write_text('#!/usr/bin/env python3\nimport sys,json\nprint(json.dumps(sys.argv[1:]))\n')
             fake.chmod(0o755)
             env = dict(os.environ, PATH=d+os.pathsep+os.environ["PATH"])
             env.pop("AGENTIC_GEMINI_EFFORT", None)
+            env.pop("AGENTIC_GEMINI_MODEL", None)
+            if model is not None:
+                env["AGENTIC_GEMINI_MODEL"] = model
             if effort is not None:
                 env["AGENTIC_GEMINI_EFFORT"] = effort
             r = subprocess.run(["bash", str(NEON), *args], env=env,
@@ -131,6 +134,33 @@ class NeonTests(unittest.TestCase):
                 self.assertEqual(a.count("--effort"), 1)
                 self.assertEqual(a[a.index("--effort")+1], expected)
                 self.assertEqual(a[a.index("--model")+1], "gemini-4-neon")
+
+    def test_configured_model_and_override(self):
+        for model,args,expected in (
+            ("future-gemini", (), "future-gemini"),
+            ("future-gemini", ("--model","next-gemini"), "next-gemini"),
+            ("future-gemini", ("--model=next-gemini","--remote-control"), "next-gemini"),
+        ):
+            with self.subTest(args=args):
+                r=self.launch(args=args,model=model)
+                self.assertEqual(r.returncode,0,r.stderr)
+                a=json.loads(r.stdout)
+                self.assertEqual(a.count("--model"),1)
+                self.assertEqual(a[a.index("--model")+1],expected)
+                if "--remote-control" in args:
+                    self.assertIn("--remote-control",a)
+
+    def test_bad_model_blocked(self):
+        for model,args in (("bad model",()),("future",("--model=" ,)),("-p",())):
+            with self.subTest(model=model,args=args):
+                r=self.launch(args=args,model=model)
+                self.assertNotEqual(r.returncode,0)
+                self.assertEqual(r.stdout,"")
+
+    def test_future_effort_is_passed_to_cli_for_validation(self):
+        r=self.launch(effort="max",model="future-gemini")
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertIn("max",json.loads(r.stdout))
 
     def test_invalid_effort_blocks(self):
         r = self.launch("invalid")

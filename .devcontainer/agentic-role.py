@@ -3,12 +3,13 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 
-DESIGN_MODEL = "claude-opus-5-6"
-REVIEW_MODEL = "gpt-6.3-astra"
+DEFAULT_DESIGN_MODEL = "claude-opus-5-6"
+DEFAULT_REVIEW_MODEL = "gpt-6.3-astra"
 EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
 
 # The helpers use the CLI's own subscription login, not an API key or gateway
@@ -94,7 +95,7 @@ def invoke(args, env, prompt=None, quiet=False):
                           stderr=subprocess.PIPE if quiet else None, check=False)
 
 
-def design(prompt, resume, env, effort):
+def design(prompt, resume, env, effort, model):
     auth = invoke(["claude", "auth", "status"], env, quiet=True)
     try:
         status = strict_json(auth.stdout)
@@ -102,7 +103,7 @@ def design(prompt, resume, env, effort):
         raise Blocked("Claude authentication status unavailable; run claude auth login.") from None
     if auth.returncode != 0 or not isinstance(status, dict) or status.get("loggedIn") is not True or status.get("authMethod") != "claude.ai":
         raise Blocked("Claude subscription login required; run claude auth login without API/proxy settings.")
-    args = ["claude", "-p", "--model", DESIGN_MODEL, "--effort", effort,
+    args = ["claude", "-p", "--model", model, "--effort", effort,
             "--output-format", "json", "--permission-mode", "plan",
             "--tools", "Read,Grep,Glob", "--disallowedTools", "mcp__*"]
     if resume:
@@ -116,7 +117,7 @@ def design(prompt, resume, env, effort):
             or not nonempty(data.get("session_id")) or not nonempty(data.get("result"))
             or (resume and data["session_id"] != resume)):
         raise Blocked("Claude did not return a complete design result.")
-    record({"session_id": data["session_id"], "requested_model": DESIGN_MODEL, "requested_effort": effort,
+    record({"session_id": data["session_id"], "requested_model": model, "requested_effort": effort,
             "result": data["result"]})
     return 0
 
@@ -130,8 +131,8 @@ def valid_findings(findings):
     )
 
 
-def review(prompt, resume, candidate, env, effort):
-    args = ["codex", "--no-daemon", "exec", "-m", REVIEW_MODEL, "-s", "read-only",
+def review(prompt, resume, candidate, env, effort, model):
+    args = ["codex", "--no-daemon", "exec", "-m", model, "-s", "read-only",
             "-c", 'model_reasoning_effort="' + effort + '"', "-c", 'approval_policy="never"',
             "-c", 'model_provider="openai"', "-c", 'forced_login_method="chatgpt"',
             "--json"]
@@ -168,7 +169,7 @@ def review(prompt, resume, candidate, env, effort):
     verdict, findings = data["verdict"], data["findings"]
     if (verdict == "APPROVE" and findings) or (verdict == "NEEDS_FIXES" and not findings):
         raise Blocked("Review verdict contradicts its findings.")
-    record({"session_id": session, "requested_model": REVIEW_MODEL, "requested_effort": effort, "candidate": candidate,
+    record({"session_id": session, "requested_model": model, "requested_effort": effort, "candidate": candidate,
             "verdict": verdict, "summary": data["summary"], "findings": findings})
     return {"APPROVE": 0, "NEEDS_FIXES": 3, "BLOCKED": 1}[verdict]
 
@@ -178,9 +179,17 @@ def main():
     parser.add_argument("role", choices=("design", "review"))
     parser.add_argument("--resume", metavar="SESSION_ID")
     parser.add_argument("--candidate", help="Immutable candidate identifier (required for review)")
+    parser.add_argument("--model", help="Override the configured model ID for this call")
     parser.add_argument("--effort", choices=sorted(EFFORT_LEVELS),
                         help="Override the configured reasoning effort for this call")
     args = parser.parse_args()
+    model_setting = "AGENTIC_DESIGN_MODEL" if args.role == "design" else "AGENTIC_REVIEW_MODEL"
+    model_default = DEFAULT_DESIGN_MODEL if args.role == "design" else DEFAULT_REVIEW_MODEL
+    model = args.model if args.model is not None else os.environ.get(model_setting, model_default)
+    # Accept new model identifiers without an application-maintained catalog.
+    # The selected provider CLI validates actual availability.
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", model):
+        parser.error(f"invalid {model_setting} model ID")
     setting = "AGENTIC_DESIGN_EFFORT" if args.role == "design" else "AGENTIC_REVIEW_EFFORT"
     default = "medium" if args.role == "design" else "max"
     effort = args.effort if args.effort is not None else os.environ.get(setting, default)
@@ -198,8 +207,8 @@ def main():
     child_env = {key: value for key, value in os.environ.items() if key not in PROVIDER_ENV}
     try:
         if args.role == "design":
-            return design(prompt, args.resume, child_env, effort)
-        return review(prompt, args.resume, args.candidate, child_env, effort)
+            return design(prompt, args.resume, child_env, effort, model)
+        return review(prompt, args.resume, args.candidate, child_env, effort, model)
     except (Blocked, ValueError, OSError, TypeError) as exc:
         # Do not print a malformed payload (which might contain sensitive text).
         message = str(exc) if isinstance(exc, Blocked) else "CLI unavailable or returned invalid JSON."

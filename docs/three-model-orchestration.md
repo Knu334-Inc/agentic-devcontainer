@@ -4,9 +4,9 @@
 
 | 役割 | モデル | CLI |
 | --- | --- | --- |
-| オーケストレーター・実装管理 | Gemini 4 Neon（既定 high） | agy |
-| 設計・実装計画 | Claude Opus 5.6（既定 medium） | claude |
-| 独立レビュー | GPT-6.3 Astra（既定 max） | codex |
+| オーケストレーター・実装管理 | 既定 Gemini 4 Neon / high | agy |
+| 設計・実装計画 | 既定 Claude Opus 5.6 / medium | claude |
+| 独立レビュー | 既定 GPT-6.3 Astra / max | codex |
 
 ## 初回セットアップ
 
@@ -27,19 +27,19 @@
    codex login
    ```
 
-   ブラウザでの認証はホスト側で行う。Google AI Pro/Ultra 等で Neon が利用可能か、Claude と Codex でも指定モデル・推論レベルが利用可能か確認する。Codex のブラウザ認証が難しい場合は `codex login --device-auth` を利用できる環境で試す。API への自動フォールバックは構成しない。各サービスの利用枠・追加利用料金は契約に従う。
+   ブラウザでの認証はホスト側で行う。Google AI Pro/Ultra 等で設定したモデルが利用可能か、Claude と Codex でも指定モデル・推論レベルが利用可能か確認する。Codex のブラウザ認証が難しい場合は `codex login --device-auth` を利用できる環境で試す。API への自動フォールバックは構成しない。各サービスの利用枠・追加利用料金は契約に従う。
 
 4. Antigravity の公式プラグイン導入手順で Superpowers をインストールする（共有プロファイルごとに初回のみ。既に共有側に存在する場合は不要）。
 
    ```bash
    agy plugin install https://github.com/obra/superpowers
    agy models
-   agentic-neon
+   agentic-orchestrator
    ```
 
    `/skills` で Superpowers と `agentic-orchestration` が見えることを確認する。専用 Skill は `.agents/skills.json` を通じて `.devcontainer/antigravity-skills/` から読み込むため、Codex の通常の `.agents/skills/` や Claude の `.claude/skills/` へはコピーしない。個別に Claude/Codex で直接作業する既存の手順は継続できる。
 
-5. あとは Neon に「Superpowers を使って機能を設計・実装して」と依頼する。設計案と計画案は Opus、独立レビューは Astra、実装管理とユーザー承認は Neon が担当する。権限ダイアログが出た場合、内容を確認して該当 helper の実行だけを許可する。ネストした CLI が Antigravity の sandbox 内からネットワークや認証情報にアクセスできない場合も、必要なコマンドだけを個別に許可し、firewall や sandbox を一律に無効化しない。
+5. あとはオーケストレーターに「Superpowers を使って機能を設計・実装して」と依頼する。設計案と計画案は Claude Code、独立レビューは Codex、実装管理とユーザー承認は Antigravity が担当する。権限ダイアログが出た場合、内容を確認して該当 helper の実行だけを許可する。ネストした CLI が Antigravity の sandbox 内からネットワークや認証情報にアクセスできない場合も、必要なコマンドだけを個別に許可し、firewall や sandbox を一律に無効化しない。
 
 ## Remote Control を使う
 
@@ -49,7 +49,7 @@ tmux の **中で** CLI の foreground セッションを起動しておく。tm
 tmux new -s neon
 # ここから tmux の pane 内で実行
 agentic-session
-agentic-neon --remote-control
+agentic-orchestrator --remote-control
 ```
 
 表示された Remote Control の案内で同じGoogleアカウントから接続する。既存の対話中は `/remote-control` でも接続できる。tmuxをデタッチするときはCtrl+Bの後にD、再接続は `tmux attach -t neon`。D-Busとキーチェーンを保持するため、`agentic-session` の中でデタッチするtmuxを新規起動する順序にしない。
@@ -60,25 +60,37 @@ Claude Code 単体でも同様に tmux の中で `claude --remote-control`（既
 
 参考: [Antigravity Remote Control](https://antigravity.google/docs/remote-control/?tab=cli)・[Claude Code Remote Control](https://code.claude.com/docs/en/remote-control)
 
-## 推論強度の変更
+## モデルと推論強度の変更
 
 `.devcontainer/.env` の次の値で既定を変更し、コンテナを再作成すると反映される。
 
 ```dotenv
+AGENTIC_GEMINI_MODEL=gemini-4-neon
+AGENTIC_DESIGN_MODEL=claude-opus-5-6
+AGENTIC_REVIEW_MODEL=gpt-6.3-astra
+
 AGENTIC_GEMINI_EFFORT=high
 AGENTIC_DESIGN_EFFORT=medium
 AGENTIC_REVIEW_EFFORT=max
 ```
 
-各呼び出しの `--effort` が設定より優先する。Neon は起動後も `/effort` で変更できる。通常の `agy` / `claude` / `codex` を直接起動する場合はそれぞれのCLIの設定に従う。
+各呼び出しの `--model`・`--effort` が設定より優先する。新しいモデルが登場したら、そのCLIの正式なモデルIDに変更するだけでスクリプトの編集は不要。旧コマンド `agentic-neon` も互換エイリアスとして残す。Antigravity は起動後も `/model`・`/effort` でそのセッションの変更ができる。通常の `agy` / `claude` / `codex` を直接起動する場合はそれぞれのCLIの設定に従う。
 
 ```bash
-agentic-neon --effort xhigh
+agentic-orchestrator --effort xhigh
 agentic-role design --effort high < /tmp/design-prompt.md
 agentic-role review --effort medium --candidate "$CANDIDATE_ID" < /tmp/review-prompt.md
 ```
 
-モデルは担当ごとに維持する。各モデルが対応していない推論レベルを選んだ場合はCLIのエラーをそのまま扱い、別レベルに黙ってフォールバックしない。
+モデルIDを個別に変更することもできる（`NEW_MODEL_ID` は実際のIDで置き換える）:
+
+```bash
+agentic-orchestrator --model "$NEW_MODEL_ID" --effort high
+agentic-role design --model "$NEW_MODEL_ID" --effort medium < /tmp/design-prompt.md
+agentic-role review --model "$NEW_MODEL_ID" --effort max --candidate "$CANDIDATE_ID" < /tmp/review-prompt.md
+```
+
+担当CLIと独立レビューの条件は維持する。モデルID・推論強度の利用可能性は各CLIと契約に従う（未発表のモデルの対応を保証しない）。サポートされない指定はCLIのエラーとして扱い、別モデル・別レベルに黙ってフォールバックしない。再開時は前回記録したモデルIDを確認する。
 
 ## CLI helper
 
@@ -86,7 +98,7 @@ agentic-role review --effort medium --candidate "$CANDIDATE_ID" < /tmp/review-pr
 
 - review の 0 は完全な APPROVE、3 は NEEDS_FIXES、それ以外は BLOCKED/実行失敗。候補 ID や指摘と判定が矛盾すると失敗。
 - `--resume <SESSION_ID>` で同じセッションを再開する。ID を控え、別セッションを誤って再開しない。
-- 実際の候補・取得元・ハッシュ・テストの同一性確認とユーザー承認は Neon が行う。helper の成功だけでは Superpowers 自体の工程完了ではない。
+- 実際の候補・取得元・ハッシュ・テストの同一性確認とユーザー承認はオーケストレーターが行う。helper の成功だけでは Superpowers 自体の工程完了ではない。
 - ログイン情報、API キー、.env、個人情報をレビュー記録や PR に入れない。
 
 ## 検証

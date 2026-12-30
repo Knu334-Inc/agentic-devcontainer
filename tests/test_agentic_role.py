@@ -56,7 +56,7 @@ if case == "nonzero":
 """
 
 class RoleTests(unittest.TestCase):
-    def invoke(self, role, case="ok", resume=None, effort=None, overrides=None):
+    def invoke(self, role, case="ok", resume=None, effort=None, overrides=None, model=None):
         with tempfile.TemporaryDirectory() as directory:
             d = Path(directory)
             for name in ("claude", "codex"):
@@ -70,10 +70,14 @@ class RoleTests(unittest.TestCase):
                        OPENAI_API_KEY="test")
             env.pop("AGENTIC_DESIGN_EFFORT", None)
             env.pop("AGENTIC_REVIEW_EFFORT", None)
+            env.pop("AGENTIC_DESIGN_MODEL", None)
+            env.pop("AGENTIC_REVIEW_MODEL", None)
             env.update(overrides or {})
             args = [sys.executable, str(ROLE), role]
             if effort is not None:
                 args += ["--effort", effort]
+            if model is not None:
+                args += ["--model", model]
             if role == "review":
                 args += ["--candidate", "abc123"]
             if resume:
@@ -116,6 +120,31 @@ class RoleTests(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertIn('model_reasoning_effort="' + expected + '"', c["args"])
                 self.assertEqual(json.loads(r.stdout)["requested_effort"], expected)
+
+    def test_configured_and_explicit_models_keep_role_and_receipt(self):
+        for role, setting, flag, provider in (
+            ("design", "AGENTIC_DESIGN_MODEL", "--model", "claude"),
+            ("review", "AGENTIC_REVIEW_MODEL", "-m", "codex"),
+        ):
+            for explicit, expected in ((None, "future-model-1"), ("future-model-2", "future-model-2")):
+                with self.subTest(role=role, explicit=explicit):
+                    r, c = self.invoke(role, model=explicit, overrides={setting: "future-model-1"})
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(c["name"], provider)
+                    self.assertEqual(c["args"][c["args"].index(flag)+1], expected)
+                    self.assertEqual(json.loads(r.stdout)["requested_model"], expected)
+                    self.assertIn("plan" if role=="design" else "read-only", c["args"])
+
+    def test_invalid_model_never_launches_cli(self):
+        for role, model, overrides in (
+            ("design", "bad model", {}),
+            ("review", None, {"AGENTIC_REVIEW_MODEL": "-s"}),
+            ("design", None, {"AGENTIC_DESIGN_MODEL": "model\n--help"}),
+        ):
+            with self.subTest(role=role, model=model):
+                r, c = self.invoke(role, model=model, overrides=overrides)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual(c, {})
 
     def test_invalid_effort_never_launches_cli(self):
         for role, effort, overrides in (

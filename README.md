@@ -5,7 +5,7 @@ Claude Code / Codex CLI / Antigravity CLI プロジェクト向けDevContainer�
 デフォルトで[Context7](https://context7.com/)・[Playwright CLI](https://playwright.dev/)をセットアップする。  
 Claude Code・Codex CLI 両方から Context7 を利用可能。
 
-Antigravity から Superpowers を使い、Gemini 4 Neon (既定 high) で進行、Claude Opus 5.6 (既定 medium) で設計、GPT-6.3 Astra (既定 max) で独立レビューするオプション構成も利用可能。初回認証と使い方は [3 モデル構成](docs/three-model-orchestration.md) を参照。
+Antigravity から Superpowers を使い、既定では Gemini 4 Neon / high で進行、Claude Opus 5.6 / medium で設計、GPT-6.3 Astra / max で独立レビューするオプション構成も利用可能。担当モデルと推論強度は .env や個別起動の引数で変えられる。初回認証と使い方は [3 モデル構成](docs/three-model-orchestration.md) を参照。
 
 認証とグローバル設定は同じDockerホストの信頼できるリポジトリ間で共有し、会話・セッション・信頼設定はプロジェクトごとに保持する。全リポジトリで固定ボリューム1個を使い、Playwright のブラウザ本体も共有キャッシュに保持する。各リポジトリの初回のみ [外部ボリュームと専用領域の準備手順](docs/shared-agent-profile.md) を実行する。
 

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Default for the three-model orchestrator only; direct agy usage is unchanged.
 set -euo pipefail
+model="${AGENTIC_GEMINI_MODEL:-gemini-4-neon}"
 effort="${AGENTIC_GEMINI_EFFORT:-high}"
 args=()
 while (($#)); do
@@ -9,10 +10,15 @@ while (($#)); do
             (($# >= 2)) || { echo "Missing effort." >&2; exit 2; }
             effort=$2; shift 2;;
         --effort=*) effort=${1#*=}; shift;;
-        --model|--model=*|-m|-m=*) echo "agentic-neon uses Gemini 4 Neon. Use agy directly for another model." >&2; exit 2;;
+        --model|-m)
+            (($# >= 2)) || { echo "Missing model ID." >&2; exit 2; }
+            model=$2; shift 2;;
+        --model=*|-m=*) model=${1#*=}; shift;;
+        -m?*) model=${1#-m}; shift;;
         --) args+=("$@"); break;;
         *) args+=("$1"); shift;;
     esac
 done
-case "$effort" in low|medium|high|xhigh) ;; *) echo "Unsupported Gemini Neon effort." >&2; exit 2;; esac
-exec agy --model gemini-4-neon --effort "$effort" "${args[@]}"
+[[ "$model" =~ ^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$ ]] || { echo "Invalid model ID." >&2; exit 2; }
+case "$effort" in low|medium|high|xhigh|max) ;; *) echo "Invalid reasoning effort." >&2; exit 2;; esac
+exec agy --model "$model" --effort "$effort" "${args[@]}"

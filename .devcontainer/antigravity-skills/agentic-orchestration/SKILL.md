@@ -11,21 +11,21 @@ Superpowers の手順を置き換える Skill ではない。各工程の実際�
 
 | 工程 | 担当 |
 |---|---|
-| 要件の聞き取り・判断・進捗・承認 | Neon |
-| 仕様・設計の起草と修正、実装計画の起草と修正 | Opus |
-| 設計・計画・Task の仕様/品質・最終ブランチの独立レビュー | Astra |
-| プロダクト実装・テスト | Neon が Superpowers の実装担当（native subagent または executing-plans）を管理 |
+| 要件の聞き取り・判断・進捗・承認 | Antigravity オーケストレーター（既定 Neon） |
+| 仕様・設計の起草と修正、実装計画の起草と修正 | Claude Code 設計担当（既定 Opus） |
+| 設計・計画・Task の仕様/品質・最終ブランチの独立レビュー | Codex 独立レビュー担当（既定 Astra） |
+| プロダクト実装・テスト | オーケストレーターが Superpowers の実装担当（native subagent または executing-plans）を管理 |
 
-推論強度は設定された既定値（Neon high、Opus medium、Astra max）に従う。ユーザーが指定した場合だけ、設計・レビュー呼び出しの `--effort` で上書きできる。
+モデルと推論強度は利用者の設定（既定 Neon / high、Opus / medium、Astra / max）に従う。ユーザーが個別に指定した場合だけ、設計・レビュー呼び出しの `--model`・`--effort` で上書きできる。設定されたモデルが利用できなければ未完了とし、別モデルで代替しない。
 
-実装担当に設計・レビュー担当を兼務させない。ネイティブのサブエージェントへのレビュー委任を求める Skill では、対応するレビュー用テンプレートと判定条件を保持し、下記の Astra 呼び出しに置き換える。設計担当・レビュアーの返答は提案・証拠であって、ユーザー承認ではない。
+実装担当に設計・レビュー担当を兼務させない。ネイティブのサブエージェントへのレビュー委任を求める Skill では、対応するレビュー用テンプレートと判定条件を保持し、下記の Codex レビュー呼び出しに置き換える。設計担当・レビュアーの返答は提案・証拠であって、ユーザー承認ではない。
 
 ## 設計／計画
 
-1. brainstorming をロードし、Neon がユーザーから目的・制約を確定する。Opus には確定事項、関連ファイル、当該 Skill の要件だけを渡す。
-2. `agentic-role design` に設計依頼のプロンプトを標準入力から渡す。Opus は読み取り専用で Markdown 案を返す。Neon が内容を確認し、指定された spec ファイルへ保存する。
-3. Astra に独立レビューを依頼し、指摘があれば同じ Opus セッションに修正依頼、候補を更新して同じ Astra セッションで再レビューする。
-4. Superpowers のユーザー設計承認を得た後に writing-plans をロード。同様に Opus で計画案を作成し、Astra で独立レビューする。計画承認前に実装を開始しない。
+1. brainstorming をロードし、オーケストレーターがユーザーから目的・制約を確定する。設計担当には確定事項、関連ファイル、当該 Skill の要件だけを渡す。
+2. `agentic-role design` に設計依頼のプロンプトを標準入力から渡す。設計担当は読み取り専用で Markdown 案を返す。オーケストレーターが内容を確認し、指定された spec ファイルへ保存する。
+3. 独立レビュアーに独立レビューを依頼し、指摘があれば同じ設計セッションに修正依頼、候補を更新して同じレビューセッションで再レビューする。
+4. Superpowers のユーザー設計承認を得た後に writing-plans をロード。同様に 設計担当で計画案を作成し、独立レビュアーで独立レビューする。計画承認前に実装を開始しない。
 
 例（作業用プロンプト/結果はリポジトリ外の自分の一時ディレクトリに置く。実際のファイル名とセッション ID を使う）:
 
@@ -34,7 +34,7 @@ agentic-role design < /tmp/design-prompt.md > /tmp/design-result.json
 agentic-role design --resume "$DESIGN_SESSION_ID" < /tmp/design-fix.md > /tmp/design-fix.json
 ```
 
-成功 JSON の `result` と `session_id` を取り出す。コマンドの非ゼロ終了、空の結果、認証切れを成功として扱わない。モデルの自己申告ではなく、起動時のモデル指定と CLI の報告を確認する。
+成功 JSON の `result` と `session_id` を取り出す。コマンドの非ゼロ終了、空の結果、認証切れを成功として扱わない。モデルの自己申告ではなく、起動時のモデル指定（結果の `requested_model` と `requested_effort`）と CLI の報告を確認する。セッション再開で、意図せず別モデルを指定しない。
 
 ## 独立レビュー
 
@@ -52,6 +52,6 @@ agentic-role review --candidate "$NEW_CANDIDATE_ID" --resume "$REVIEW_SESSION_ID
 
 ## 実装・完了
 
-- subagent-driven-development または executing-plans の Task 手順を維持し、TDD、仕様レビュー、品質レビューの順序を守る。Astra のレビューは独立した読取専用 CLI で行う。実装担当の並列度はユーザーの指定に従う。
+- subagent-driven-development または executing-plans の Task 手順を維持し、TDD、仕様レビュー、品質レビューの順序を守る。Codex のレビューは独立した読取専用 CLI で行う。実装担当の並列度はユーザーの指定に従う。
 - 全体のテスト、全ブランチレビュー、ユーザーの承認を Superpowers とプロジェクトのルール通りに行う。許可されていない push/merge、秘密情報の送信、無関係なファイル変更は行わない。
 - 操作権限が必要な場合は、Antigravity の権限ダイアログで当該 helper の実行だけをユーザーに依頼する。全体の sandbox や firewall を無効化しない。

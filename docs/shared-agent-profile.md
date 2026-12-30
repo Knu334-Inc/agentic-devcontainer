@@ -58,7 +58,7 @@ AGENTIC_PROJECT_ID=redpower
 
 ### 同時実行の制限
 
-トークンの更新競合を防ぐため、同じプロバイダーの foreground CLI は共有プロファイルにつき1つずつ。Neon・Opus・Astra のように別プロバイダーは同時利用できる。共有キーチェーンは `agentic-session` 1つずつ（別のリポジトリへ移るときは以前のシェルを終了）。認証の再発行を避けるため、デタッチ型サーバー・バックグラウンドCLIや実バイナリの直接起動を共有モードで併用しない。Antigravity は standalone、Codex は no-daemon を使う。Claude/Antigravity の foreground Remote Control は tmux 内で利用可能。親プロセスが生きている間に同じCLIを別途起動することはできないため、例えば Claude の Remote Control が動いている間は Neon から別の Claude 設計呼び出しができない。詳しくは [起動手順](three-model-orchestration.md#remote-control-を使う) を参照。
+トークンの更新競合を防ぐため、同じプロバイダーの foreground CLI は共有プロファイルにつき1つずつ。Antigravity・Claude Code・Codex のように別CLIは同時利用できる。共有キーチェーンは `agentic-session` 1つずつ（別のリポジトリへ移るときは以前のシェルを終了）。認証の再発行を避けるため、デタッチ型サーバー・バックグラウンドCLIや実バイナリの直接起動を共有モードで併用しない。Antigravity は standalone、Codex は no-daemon を使う。Claude/Antigravity の foreground Remote Control は tmux 内で利用可能。親プロセスが生きている間に同じCLIを別途起動することはできないため、例えば Claude の Remote Control が動いている間は オーケストレーターから別の Claude 設計呼び出しができない。詳しくは [起動手順](three-model-orchestration.md#remote-control-を使う) を参照。
 
 ### Playwright のブラウザキャッシュ
 
