@@ -143,3 +143,11 @@ PYTHONDONTWRITEBYTECODE=1 /tmp/agentic-profile-test/bin/python -m unittest disco
 実環境では、2つのリポジトリを別 Compose プロジェクトで起動し、A で各 CLI を認証し、設定を変更して終了→B で認証状態・設定を確認→Bの会話がAに出ないこと、キー/更新・競合時に破損や信頼設定の持ち越しがないことを確認する。実アカウントでの動作確認なしに認証の再利用を保証しない。
 
 参考：[Docker Compose volumes](https://docs.docker.com/reference/compose-file/volumes/)・[Claude Code settings](https://code.claude.com/docs/en/settings)・[Codex config](https://developers.openai.com/ja-JP/docs/config-file/config-reference)・[Antigravity CLI 設定](https://antigravity.google/docs/cli/reference/)。
+
+### ファイアウォールの起動と権限分離
+
+`network-owner` はネットワーク名前空間維持だけを担当する非root・全capabilityなしの軽量コンテナ。認証・ソース・ボリュームを渡さない。ワンショットの `firewall` は同じ名前空間に入り、root + `NET_ADMIN` のみでルールを適用して終了する。IPv4の既存許可リストを維持し、IPv6は外向き拒否・loopbackのみ。Docker用NAT/mangleルールには触れない。初期設定のメタデータ取得に限定した一時HTTPS許可は適用完了前に取り除く。
+
+開発コンテナは `firewall` が終了コード0で完了したときだけ起動する（Playwright取得の失敗許容とは別）。開発側には `NET_ADMIN` / `NET_RAW` を付与せず、以前のfirewall sudo設定も廃止。起動時とVS CodeのpostStartの両方で、ループバックの正常送信と専用アドレス（127.254.254.253）へのDROP、capabilityの不在を確認する。未適用・異常終了・別名前空間ならGitやAI初期化を進めない。プローブは共有ファイルでなくカーネルを確認するが、完全な外部ネットワーク隔離を証明するものではない。
+
+通常の更新はVS CodeのRebuild Containerで行えるが、全サービスの再作成を保証するものではない。名前空間の復旧・設定変更や確実な全再作成が必要な場合は、対象プロジェクトのComposeで明示的に `up -d --build --force-recreate` を実行する。`network-owner` 単独の再作成や停止は避ける。正常時は network-owner と devcontainer が常駐し、firewall は Exited (0)。エラー時は `docker compose -f .devcontainer/docker-compose.yml logs firewall` を確認。ホスト側Docker管理者は名前空間の設定を変更でき、イメージビルド中の通信やDNS/許可済み公開先が中継する通信は、この実行時ポリシーの対象外。

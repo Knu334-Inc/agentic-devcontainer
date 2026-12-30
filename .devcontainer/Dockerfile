@@ -16,6 +16,15 @@ ENV PLAYWRIGHT_BROWSERS_PATH="/home/node/.cache/agentic-playwright-current"
 ENV PLAYWRIGHT_SKIP_BROWSER_GC=1
 USER node
 
+# Only this short-lived image can modify the shared network namespace.
+FROM debian:trixie-slim AS firewall-admin
+RUN apt-get update && apt-get install -y --no-install-recommends \
+  ca-certificates curl iptables ipset iproute2 dnsutils aggregate jq && \
+  apt-get clean && rm -rf /var/lib/apt/lists/*
+COPY init-firewall.sh firewall-admin-entrypoint.sh /usr/local/bin/
+RUN chmod 0755 /usr/local/bin/init-firewall.sh /usr/local/bin/firewall-admin-entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/firewall-admin-entrypoint.sh"]
+
 FROM ${IMAGEARCH:-arm64v8/}node:26-trixie-slim AS devcontainer
 USER root
 
@@ -125,8 +134,8 @@ RUN npm i -g @openai/codex
 # Configure tmux for the VS Code integrated terminal.
 COPY tmux.conf /etc/tmux.conf
 
-# Copy and set up firewall script
-COPY init-firewall.sh /usr/local/bin/
+# Only the unprivileged readiness probe is available to development.
+COPY agentic-firewall-ready.py /usr/local/lib/agentic-firewall-ready.py
 COPY init-context7.sh /usr/local/bin/
 COPY init-git.sh /usr/local/bin/
 COPY init-playwright-cli.sh /usr/local/bin/
@@ -143,9 +152,7 @@ RUN chmod 0755 /usr/local/bin/agentic-role /usr/local/bin/agentic-orchestrator /
   mkdir -p /opt/agentic/bin && \
   ln -s /usr/local/lib/agentic-profile.py /usr/local/bin/agentic-profile && \
   for cli in claude codex agy; do ln -s /usr/local/lib/agentic-profile.py "/opt/agentic/bin/$cli"; done
-RUN chmod +x /usr/local/bin/init-firewall.sh /usr/local/bin/init-context7.sh /usr/local/bin/init-git.sh /usr/local/bin/init-playwright-cli.sh /usr/local/bin/init-statusline.sh /usr/local/lib/claude-statusline.sh && \
-  echo "node ALL=(root) NOPASSWD: /usr/local/bin/init-firewall.sh" > /etc/sudoers.d/node-firewall && \
-  chmod 0440 /etc/sudoers.d/node-firewall
+RUN chmod +x /usr/local/bin/init-context7.sh /usr/local/bin/init-git.sh /usr/local/bin/init-playwright-cli.sh /usr/local/bin/init-statusline.sh /usr/local/lib/claude-statusline.sh
 
 # Set up non-root user
 USER node

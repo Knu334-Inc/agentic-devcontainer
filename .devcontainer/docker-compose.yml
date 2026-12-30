@@ -1,7 +1,9 @@
 services:
   devcontainer:
     init: true
-    command: sleep infinity
+    network_mode: service:network-owner
+    entrypoint: ["/home/node/.local/share/agentic-profile-venv/bin/python", "-I", "-B", "/usr/local/lib/agentic-firewall-ready.py", "--exec"]
+    command: ["sleep", "infinity"]
     build:
       context: .
       dockerfile: Dockerfile
@@ -14,12 +16,16 @@ services:
         GIT_DELTA_VERSION: "0.18.2"
         ZSH_IN_DOCKER_VERSION: "1.2.0"
     depends_on:
+      network-owner:
+        condition: service_started
+        restart: true
+      firewall:
+        condition: service_completed_successfully
+        restart: true
       playwright-cache-init:
         condition: service_completed_successfully
         required: false
-    cap_add:
-      - NET_ADMIN
-      - NET_RAW
+    cap_drop: [NET_ADMIN, NET_RAW]
     volumes:
       - type: volume
         source: agentic-storage
@@ -93,6 +99,37 @@ services:
       AGENTIC_REVIEW_EFFORT: ${AGENTIC_REVIEW_EFFORT:-max}
       AGENTIC_GEMINI_EFFORT: ${AGENTIC_GEMINI_EFFORT:-high}
 
+  # Keep the network namespace alive without any project or credential
+  # mount. The privileged firewall setup exits before the devcontainer starts.
+  network-owner:
+    image: busybox:1.37
+    user: "65534:65534"
+    init: true
+    command: ["sleep", "2147483647"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  firewall:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: firewall-admin
+    network_mode: service:network-owner
+    depends_on:
+      network-owner:
+        condition: service_started
+        restart: true
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    tmpfs:
+      - /run:rw,nosuid,nodev,noexec,size=1m,mode=0700
+
   # Only the browser prefetch process can reach download endpoints before the
   # development container starts; it receives no repo or credential mounts.
   playwright-cache-init:
@@ -133,6 +170,8 @@ services:
           subpath: shared/playwright-browsers
 
 networks:
+  default:
+    enable_ipv6: false
   playwright-download:
 
 volumes:

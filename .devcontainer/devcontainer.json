@@ -3,6 +3,7 @@
   "dockerComposeFile": "docker-compose.yml",
   "service": "devcontainer",
   "workspaceFolder": "/workspace",
+  "overrideCommand": false,
   "remoteUser": "node",
   "forwardPorts": [],
   "customizations": {
@@ -21,6 +22,6 @@
       }
     }
   },
-  "postStartCommand": "sudo /usr/local/bin/init-firewall.sh && /usr/local/bin/init-git.sh && /usr/local/bin/init-agentic-profile.sh",
+  "postStartCommand": "/home/node/.local/share/agentic-profile-venv/bin/python -I -B /usr/local/lib/agentic-firewall-ready.py && /usr/local/bin/init-git.sh && /usr/local/bin/init-agentic-profile.sh",
   "waitFor": "postStartCommand"
 }

@@ -2,15 +2,22 @@
 set -euo pipefail  # Exit on error, undefined vars, and pipeline failures
 IFS=$'\n\t'       # Stricter word splitting
 
-# 1. Extract Docker DNS info BEFORE any flushing
-DOCKER_DNS_RULES=$(iptables-save -t nat | grep "127\.0\.0\.11" || true)
-
-# Close the default policies before flushing. If preparation or validation
-# fails, remove the partial allow rules and leave the IPv4 firewall closed.
+# Keep Docker-managed NAT and mangle tables intact (including internal DNS).
+# Close the default policies before flushing our namespace's filter rules.
+# A partial failure must never leave the readiness marker or local positive
+# control available.
+ipv6_supported=false
+[[ ! -e /proc/net/if_inet6 ]] || ipv6_supported=true
 fail_closed() {
     rc=$?
     if (( rc != 0 )); then
-        echo "ERROR: Firewall initialization failed; closing IPv4 traffic." >&2
+        echo "ERROR: Firewall initialization failed; closing traffic." >&2
+        if "$ipv6_supported"; then
+            ip6tables -P INPUT DROP || true
+            ip6tables -P FORWARD DROP || true
+            ip6tables -P OUTPUT DROP || true
+            ip6tables -F || true
+        fi
         iptables -P INPUT DROP || true
         iptables -P FORWARD DROP || true
         iptables -P OUTPUT DROP || true
@@ -21,24 +28,20 @@ trap fail_closed EXIT
 iptables -P INPUT DROP
 iptables -P FORWARD DROP
 iptables -P OUTPUT DROP
-
-# Flush existing rules and delete existing ipsets
 iptables -F
 iptables -X
-iptables -t nat -F
-iptables -t nat -X
-iptables -t mangle -F
-iptables -t mangle -X
 ipset destroy allowed-domains 2>/dev/null || true
 
-# 2. Selectively restore ONLY internal Docker DNS resolution
-if [ -n "$DOCKER_DNS_RULES" ]; then
-    echo "Restoring Docker DNS rules..."
-    iptables -t nat -N DOCKER_OUTPUT 2>/dev/null || true
-    iptables -t nat -N DOCKER_POSTROUTING 2>/dev/null || true
-    echo "$DOCKER_DNS_RULES" | xargs -L 1 iptables -t nat
-else
-    echo "No Docker DNS rules to restore"
+# There is no IPv6 allowlist. Close that path rather than silently allowing
+# it if a kernel provides IPv6, while preserving local ::1 communication.
+if "$ipv6_supported"; then
+    ip6tables -P INPUT DROP
+    ip6tables -P FORWARD DROP
+    ip6tables -P OUTPUT DROP
+    ip6tables -F
+    ip6tables -X
+    ip6tables -A INPUT -i lo -j ACCEPT
+    ip6tables -A OUTPUT -o lo -j ACCEPT
 fi
 
 # First allow DNS and localhost before any restrictions
@@ -192,7 +195,7 @@ iptables -A OUTPUT -j REJECT --reject-with icmp-admin-prohibited
 
 echo "Firewall configuration complete"
 echo "Verifying firewall rules..."
-if curl --connect-timeout 5 https://example.com >/dev/null 2>&1; then
+if curl -4 --connect-timeout 5 --max-time 10 https://example.com >/dev/null 2>&1; then
     echo "ERROR: Firewall verification failed - was able to reach https://example.com"
     exit 1
 else
@@ -200,9 +203,15 @@ else
 fi
 
 # Verify GitHub API access
-if ! curl --connect-timeout 5 https://api.github.com/zen >/dev/null 2>&1; then
+if ! curl -4 --connect-timeout 5 --max-time 10 https://api.github.com/zen >/dev/null 2>&1; then
     echo "ERROR: Firewall verification failed - unable to reach https://api.github.com"
     exit 1
 else
     echo "Firewall verification passed - able to reach https://api.github.com as expected"
 fi
+
+# This receipt is installed last, after both policy families and the access
+# controls are verified. The developer can check it with a local UDP send.
+iptables -I OUTPUT 1 -d 127.254.254.253/32 -j DROP
+iptables -C OUTPUT -d 127.254.254.253/32 -j DROP
+echo "Firewall ready."

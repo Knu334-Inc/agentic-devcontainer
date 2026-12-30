@@ -77,16 +77,24 @@ if not rev.exists():
         cmd=json.loads((ROOT/"devcontainer.json").read_text())["postStartCommand"]
         self.assertNotIn("init-playwright-browser.sh",cmd)
         order=self.base/"order"
-        for name in ("init-git.sh","init-firewall.sh","init-agentic-profile.sh"):
+        gate=self.bindir/"gate"
+        gate.write_text("#!/bin/sh\nprintf '%s\\n' firewall-ready >> "+shlex.quote(str(order))+"\n")
+        gate.chmod(0o755)
+        cmd=cmd.replace("/home/node/.local/share/agentic-profile-venv/bin/python -I -B /usr/local/lib/agentic-firewall-ready.py",shlex.quote(str(gate)))
+        for name in ("init-git.sh","init-agentic-profile.sh"):
             x=self.bindir/name
             x.write_text("#!/bin/sh\nprintf '%s\\n' "+shlex.quote(name)+" >> "+shlex.quote(str(order))+"\n")
             x.chmod(0o755)
             cmd=cmd.replace("/usr/local/bin/"+name,shlex.quote(str(x)))
-        cmd=cmd.replace("sudo ", "")
         r=subprocess.run(["sh","-c",cmd],capture_output=True,text=True)
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertEqual(order.read_text().splitlines(),
-                         ["init-firewall.sh","init-git.sh","init-agentic-profile.sh"])
+                         ["firewall-ready","init-git.sh","init-agentic-profile.sh"])
+        order.unlink()
+        gate.write_text("#!/bin/sh\nexit 1\n")
+        r=subprocess.run(["sh","-c",cmd],capture_output=True,text=True)
+        self.assertNotEqual(r.returncode,0)
+        self.assertFalse(order.exists())
 
     def test_failure_is_not_reported_as_success(self):
         r = self.install("1", {"FAKE_FAILURE": "1"})
@@ -126,7 +134,7 @@ elif name=="aggregate": print(sys.stdin.read().strip())
 elif name=="ip": print("172.18.0.0/16 dev eth0")
 """)
         fake.chmod(0o755)
-        for name in ("iptables","iptables-save","ipset","curl","jq","aggregate","dig","ip"):
+        for name in ("iptables","iptables-save","ip6tables","ipset","curl","jq","aggregate","dig","ip"):
             (self.bindir/name).symlink_to(fake)
         for fail in (True,False):
             log=self.base/("failure" if fail else "success")
@@ -138,10 +146,18 @@ elif name=="ip": print("172.18.0.0/16 dev eth0")
             self.assertLess(calls.index("iptables -A OUTPUT -p tcp --dport 443 -d 192.0.2.1 -j ACCEPT"),next(i for i,x in enumerate(calls) if x.startswith("curl ")))
             if fail:
                 self.assertEqual(calls[-4:],["iptables -P INPUT DROP","iptables -P FORWARD DROP","iptables -P OUTPUT DROP","iptables -F"])
+                self.assertNotIn("iptables -I OUTPUT 1 -d 127.254.254.253/32 -j DROP",calls)
             else:
                 for ip in ("192.0.2.1","192.0.2.2"):
                     self.assertIn("iptables -D OUTPUT -p tcp --dport 443 -d "+ip+" -j ACCEPT",calls)
                 self.assertIn("iptables -A OUTPUT -m set --match-set allowed-domains dst -j ACCEPT",calls)
+                self.assertGreater(calls.index("iptables -I OUTPUT 1 -d 127.254.254.253/32 -j DROP"),calls.index("iptables -A OUTPUT -m set --match-set allowed-domains dst -j ACCEPT"))
+                self.assertFalse(any(" -t nat " in c or " -t mangle " in c for c in calls))
+                if Path("/proc/net/if_inet6").exists():
+                    self.assertIn("ip6tables -P OUTPUT DROP",calls)
+                    self.assertIn("ip6tables -A OUTPUT -o lo -j ACCEPT",calls)
+                    self.assertLess(calls.index("ip6tables -P OUTPUT DROP"),
+                                    calls.index("iptables -I OUTPUT 1 -d 127.254.254.253/32 -j DROP"))
 
     def test_latest_cli_has_single_install_and_shared_build_artifact(self):
         compose=(ROOT/"docker-compose.yml").read_text()

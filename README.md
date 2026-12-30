@@ -18,7 +18,7 @@ Antigravity から Superpowers を使い、既定では Gemini 4 Neon / high で
 
 - **CLAUDE.md** — プロジェクト概要を記載する必要あり。`AGENTS.md` はこのファイルへのシンボリックリンクのため、Codex CLI も同じ内容を参照する。
 - **.devcontainer/.env.sample** — .envにコピーの上、`GH_TOKEN`・`GIT_USER_EMAIL`・`GIT_USER_NAME` と一意の `AGENTIC_PROJECT_ID` を設定する必要あり（`CONTEXT7_API_KEY` はContext7を利用する場合、`ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY` はClaudeのプロキシ/APIを明示的に利用する場合のみ設定。サブスクリプションによるCLI認証にAPIキーは不要）。
-- **.devcontainer/init-firewall.sh** — Claude Codeのアクセス制限のため指定ドメイン以外へのアクセスを拒否している。起動時は Git 初期化より先に IPv4 firewall を設定し、初期化中はメタデータ取得用HTTPSだけを一時許可する（従来のDNS・SSH・localhost許可も維持）。設定失敗時はIPv4のルールを閉じ、エラーを返す。Dockerの起動直後からのホストレベル隔離やIPv6を保証するものではない。
+- **.devcontainer/init-firewall.sh** — 起動時は権限のない名前空間維持用コンテナに、ワンショットの firewall が `NET_ADMIN` のみで同じネットワーク名前空間のルールを設定して終了する。適用成功後に開発コンテナを起動し、開発側から `NET_ADMIN` / `NET_RAW` を外す。IPv4の許可範囲は従来どおり、IPv6外向きは遮断（loopbackのみ）。失敗時は開発コンテナを起動しない。DockerのNAT/DNSルールには触れない。
 許可ドメインを追加する場合は`# Resolve and add other allowed domains`セクションにドメイン追加する。  
 デフォルトでは`Github` `Google` `Anthropic API` `VSCode関連` `NPMレジストリ` `Context7` `OpenAI API`を許可。Claude の認証・更新用ドメインも既存の Anthropic API と Google IP 範囲で許可されることを確認した（IPv4の現時点のDNS照合。将来IPが変わる場合は必要に応じて再確認）。
 - **.devcontainer/devcontainer.json** — DevContainer内で使用したいVS Code拡張機能がある場合は`customizations.vscode.extensions`に拡張機能の識別子を追加する。
