@@ -111,6 +111,49 @@ class ProfileTests(unittest.TestCase):
         for rel in (".gemini/antigravity-cli/brain", ".gemini/antigravity-cli/cache", ".gemini/config/projects", ".gemini/antigravity-cli/conversations"):
             self.assertFalse((self.b / rel).exists())
 
+    def test_antigravity_empty_initial_mcp_placeholder_is_not_published(self):
+        rel=".gemini/config/mcp_config.json"
+        common=self.shared/"agy"/rel
+        def models(*args,**kwargs):
+            self.put(self.a,rel,"")
+            return type("Result",(),{"returncode":0})()
+        with patch.object(profile.subprocess,"run",side_effect=models):
+            self.assertEqual(profile.run_profile("agy",["models"],self.a,self.shared,Path("/fake/agy")),0)
+            self.assertFalse(profile.load_state("agy",self.a)["pending"])
+        self.assertEqual((self.a/rel).read_bytes(),b"")
+        self.assertFalse(common.exists())
+        self.assertIsNone(profile.load_state("agy",self.a)["entries"][rel])
+        profile.sync_profile("agy",self.a,self.shared)
+        valid='{"mcpServers":{"example":{"command":"echo"}}}'
+        self.put(self.a,rel,valid)
+        profile.sync_profile("agy",self.a,self.shared)
+        self.assertEqual(common.read_text(),valid)
+        # A fresh project with a zero-byte placeholder imports real settings.
+        self.put(self.b,rel,"")
+        profile.sync_profile("agy",self.b,self.shared)
+        self.assertEqual((self.b/rel).read_text(),valid)
+        # A previously valid file being truncated must not become a deletion.
+        self.put(self.b,rel,"")
+        with self.assertRaisesRegex(profile.ProfileError,"Invalid JSON"):
+            profile.sync_profile("agy",self.b,self.shared)
+        self.assertEqual(common.read_text(),valid)
+        self.assertEqual((self.b/rel).read_bytes(),b"")
+
+    def test_empty_mcp_exception_does_not_accept_other_corrupt_json(self):
+        rel=".gemini/config/mcp_config.json"
+        for home, key, content in (
+            (self.a,rel,"{"),
+            (self.a,rel," "),
+            (self.a,".gemini/config/hooks.json",""),
+            (self.shared/"agy",rel,""),
+        ):
+            with self.subTest(home=home,key=key,content=content):
+                p=self.put(home,key,content)
+                with self.assertRaisesRegex(profile.ProfileError,"Invalid JSON"):
+                    profile.sync_profile("agy",self.a,self.shared)
+                self.assertEqual(p.read_text(),content)
+                p.unlink()
+
     def test_antigravity_trusted_workspaces_are_private(self):
         rel = ".gemini/antigravity-cli/settings.json"
         self.put(self.a, rel, '{"trustedWorkspaces":["/workspace"],"model":"Neon"}')

@@ -311,7 +311,17 @@ def reconcile(provider, home, shared, prefer=None, allow_pending=False):
     for rel in ENTRIES[provider]:
         local = safe_path(home, rel)
         common = safe_path(shared_provider, rel)
-        left, right = hash_entry(local, rel), hash_entry(common, rel, shared=True)
+        # A fresh Antigravity CLI can create a zero-byte MCP placeholder
+        # even during a successful "models" command. It contains no setting:
+        # treat only this initially unset, local file as absent. Never publish
+        # it or treat truncation of a previously valid file as deletion.
+        if (provider == "agy" and rel == ".gemini/config/mcp_config.json"
+                and previous.get(rel) is None
+                and local.is_file() and local.stat().st_size == 0):
+            left = None
+        else:
+            left = hash_entry(local, rel)
+        right = hash_entry(common, rel, shared=True)
         if right is not None:
             initialized.add(rel)
         if left == right:
