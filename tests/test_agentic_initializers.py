@@ -7,6 +7,44 @@ import unittest
 
 ROOT=Path(__file__).resolve().parents[1]/".devcontainer"
 
+class AntigravityInstallTests(unittest.TestCase):
+    def test_download_install_and_absolute_version_fail_closed(self):
+        dockerfile=(ROOT/"Dockerfile").read_text()
+        command=dockerfile.split("RUN installer=$(mktemp)",1)[1].split("\n\n",1)[0]
+        command="installer=$(mktemp)"+command
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            home=root/"home"; home.mkdir()
+            tmp=root/"tmp";tmp.mkdir()
+            fake=root/"curl"
+            fake.write_text(r"""#!/bin/sh
+[ "${1:-}" = -fsSL ] && [ "${2:-}" = https://antigravity.google/cli/install.sh ] && [ "${3:-}" = -o ] || exit 14
+[ "${FAIL_DOWNLOAD:-0}" = 0 ] || exit 15
+cat > "$4" <<'INSTALLER'
+#!/bin/bash
+[ "$#" -eq 0 ] || exit 1
+[ "${FAIL_INSTALL:-0}" = 0 ] || exit 16
+mkdir -p "$HOME/.local/bin"
+cat > "$HOME/.local/bin/agy" <<'VERSION'
+#!/bin/sh
+[ "$#" -eq 1 ] && [ "$1" = --version ] || exit 17
+echo version-called
+exit "${FAIL_VERSION:-0}"
+VERSION
+chmod +x "$HOME/.local/bin/agy"
+INSTALLER
+""")
+            fake.chmod(0o755)
+            env=dict(os.environ,HOME=str(home),TMPDIR=str(tmp),PATH=directory+os.pathsep+os.environ["PATH"])
+            for extra, code, called in (({},0,True),({"FAIL_DOWNLOAD":"1"},15,False),
+                                        ({"FAIL_INSTALL":"1"},16,False),({"FAIL_VERSION":"18"},18,True)):
+                with self.subTest(extra=extra):
+                    version=home/".local/bin/agy"
+                    if version.exists(): version.unlink()
+                    r=subprocess.run(["sh","-c",command],env={**env,**extra},capture_output=True,text=True)
+                    self.assertEqual(r.returncode,code,r.stderr)
+                    self.assertEqual("version-called" in r.stdout,called)
+
 class SkillTests(unittest.TestCase):
     def test_global_skill_setup_checks_both_and_retries_missing(self):
         with tempfile.TemporaryDirectory() as d:

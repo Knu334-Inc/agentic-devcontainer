@@ -187,9 +187,10 @@ RUN echo 'alias codex="codex --no-daemon"' >> ~/.zshrc
 
 # Install Antigravity CLI as the non-root user. The installer supports Linux
 # arm64 and amd64; the local bin directory is already added to PATH below.
+# Do not pass shell-profile flags: the distributed bootstrapper may reject them.
 RUN installer=$(mktemp) && \
   curl -fsSL https://antigravity.google/cli/install.sh -o "$installer" && \
-  bash "$installer" --skip-path --skip-aliases && \
+  bash "$installer" && \
   rm "$installer" && "$HOME/.local/bin/agy" --version
 
 # Install uv and make its managed Python available to all container shells.

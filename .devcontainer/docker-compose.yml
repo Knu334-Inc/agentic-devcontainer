@@ -124,7 +124,8 @@ services:
     user: "0:0"
     read_only: true
     cap_drop: [ALL]
-    cap_add: [NET_ADMIN]
+    # iptables -m set queries ipset over an IPv4 raw socket.
+    cap_add: [NET_ADMIN, NET_RAW]
     security_opt: ["no-new-privileges:true"]
     restart: "no"
     tmpfs:

@@ -152,7 +152,7 @@ PYTHONDONTWRITEBYTECODE=1 /tmp/agentic-profile-test/bin/python -m unittest disco
 
 ### ファイアウォールの起動と権限分離
 
-`network-owner` はネットワーク名前空間維持だけを担当する非root・全capabilityなしの軽量コンテナ。認証・ソース・ボリュームを渡さない。ワンショットの `firewall` は同じ名前空間に入り、root + `NET_ADMIN` のみでルールを適用して終了する。IPv4の既存許可リストを維持し、IPv6は外向き拒否・loopbackのみ。Docker用NAT/mangleルールには触れない。初期設定のメタデータ取得に限定した一時HTTPS許可は適用完了前に取り除く。
+`network-owner` はネットワーク名前空間維持だけを担当する非root・全capabilityなしの軽量コンテナ。認証・ソース・ボリュームを渡さない。ワンショットの `firewall` は同じ名前空間に入り、root + `NET_ADMIN` / `NET_RAW` のみでルールを適用して終了する。iptables の ipset 照会は raw socket を開くため、NET_RAW はこのワンショットに限り必要。IPv4の既存許可リストを維持し、IPv6は外向き拒否・loopbackのみ。Docker用NAT/mangleルールには触れない。初期設定のメタデータ取得に限定した一時HTTPS許可は適用完了前に取り除く。
 
 開発コンテナは `firewall` が終了コード0で完了したときだけ起動する（Playwright取得の失敗許容とは別）。開発側には `NET_ADMIN` / `NET_RAW` を付与せず、以前のfirewall sudo設定も廃止。起動時とVS CodeのpostStartの両方で、ループバックの正常送信と専用アドレス（127.254.254.253）へのDROP、capabilityの不在を確認する。未適用・異常終了・別名前空間ならGitやAI初期化を進めない。プローブは共有ファイルでなくカーネルを確認するが、完全な外部ネットワーク隔離を証明するものではない。
 
