@@ -103,6 +103,7 @@ services:
       AGENTIC_GEMINI_MODEL: ${AGENTIC_GEMINI_MODEL:-gemini-4-neon}
       AGENTIC_DESIGN_EFFORT: ${AGENTIC_DESIGN_EFFORT:-medium}
       AGENTIC_REVIEW_EFFORT: ${AGENTIC_REVIEW_EFFORT:-max}
+      AGENTIC_REVIEW_SANDBOX: ${AGENTIC_REVIEW_SANDBOX-danger-full-access}
       AGENTIC_GEMINI_EFFORT: ${AGENTIC_GEMINI_EFFORT:-high}
 
   # Keep the network namespace alive without any project or credential

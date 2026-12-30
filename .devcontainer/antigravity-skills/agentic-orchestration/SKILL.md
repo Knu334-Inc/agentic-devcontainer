@@ -16,7 +16,7 @@ Superpowers の手順を置き換える Skill ではない。各工程の実際�
 | 設計・計画・Task の仕様/品質・最終ブランチの独立レビュー | Codex 独立レビュー担当（既定 Astra） |
 | プロダクト実装・テスト | オーケストレーターが Superpowers の実装担当（native subagent または executing-plans）を管理 |
 
-モデルと推論強度は利用者の設定（既定 Neon / high、Opus / medium、Astra / max）に従う。ユーザーが個別に指定した場合だけ、設計・レビュー呼び出しの `--model`・`--effort` で上書きできる。設定されたモデルが利用できなければ未完了とし、別モデルで代替しない。
+モデルと推論強度は利用者の設定（既定 Neon / high、Opus / medium、Astra / max）に従う。ユーザーが個別に指定した場合だけ、設計・レビュー呼び出しの `--model`・`--effort` で上書きできる。設定されたモデルが利用できなければ未完了とし、別モデルで代替しない。Codexレビューのサンドボックスも利用者設定に従う（既定 danger-full-access、ネイティブ read-only が動く環境では read-only を選択可能）。勝手に変更・失敗時に降格しない。
 
 実装担当に設計・レビュー担当を兼務させない。ネイティブのサブエージェントへのレビュー委任を求める Skill では、対応するレビュー用テンプレートと判定条件を保持し、下記の Codex レビュー呼び出しに置き換える。設計担当・レビュアーの返答は提案・証拠であって、ユーザー承認ではない。
 
@@ -52,6 +52,6 @@ agentic-role review --candidate "$NEW_CANDIDATE_ID" --resume "$REVIEW_SESSION_ID
 
 ## 実装・完了
 
-- subagent-driven-development または executing-plans の Task 手順を維持し、TDD、仕様レビュー、品質レビューの順序を守る。Codex のレビューは独立した読取専用 CLI で行う。実装担当の並列度はユーザーの指定に従う。
+- subagent-driven-development または executing-plans の Task 手順を維持し、TDD、仕様レビュー、品質レビューの順序を守る。Codex のレビューは独立したCLIに読取専用の役割を与えて行う。既定の danger-full-access ではOSが書込みを拒否する保証はないため、候補の前後ハッシュ照合を厳守する。実装担当の並列度はユーザーの指定に従う。
 - 全体のテスト、全ブランチレビュー、ユーザーの承認を Superpowers とプロジェクトのルール通りに行う。許可されていない push/merge、秘密情報の送信、無関係なファイル変更は行わない。
-- 操作権限が必要な場合は、Antigravity の権限ダイアログで当該 helper の実行だけをユーザーに依頼する。全体の sandbox や firewall を無効化しない。
+- 操作権限が必要な場合は、Antigravity の権限ダイアログで当該 helper の実行だけをユーザーに依頼する。オーケストレーター側の sandbox や firewall、利用者の選んだレビュー権限設定を勝手に変更しない。

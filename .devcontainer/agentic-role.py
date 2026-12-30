@@ -12,6 +12,8 @@ import tempfile
 DEFAULT_DESIGN_MODEL = "claude-opus-5-6"
 DEFAULT_REVIEW_MODEL = "gpt-6.3-astra"
 EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
+REVIEW_SANDBOXES = {"danger-full-access", "read-only"}
+DEFAULT_REVIEW_SANDBOX = "danger-full-access"
 WRAPPER_DIR = Path("/opt/agentic/bin")
 
 # The helpers use the CLI's own subscription login, not an API key or gateway
@@ -191,15 +193,17 @@ def valid_findings(findings):
     )
 
 
-def review(prompt, resume, candidate, env, effort, model):
+def review(prompt, resume, candidate, env, effort, model, sandbox):
     # User configuration does not load, so the configured gateway, MCP and
     # path-based trust cannot silently become part of the review context.
     # Mark both the workspace root and cwd untrusted; do not use --trust.
     cwd = str(Path.cwd().resolve())
     workspace = str(Path(env.get("AGENTIC_WORKSPACE_PATH", cwd)).resolve())
     trust_paths = sorted({workspace, cwd})
+    if sandbox == "danger-full-access":
+        print("Review uses container isolation; the read-only role instruction is not an OS-enforced filesystem restriction.", file=sys.stderr)
     args = [str(WRAPPER_DIR / "codex"), "--no-daemon", "exec", "--ignore-user-config", "--ignore-rules", "-m", model,
-            "-s", "read-only",
+            "-s", sandbox,
             "-c", "features.hooks=false", "-c", "features.plugins=false",
             "-c", "features.apps=false", "-c", "mcp_servers={}", "-c", "features.multi_agent=false",
             "-c", "features.multi_agent_v2=false", "-c", "agents.enabled=false",
@@ -241,7 +245,8 @@ def review(prompt, resume, candidate, env, effort, model):
     verdict, findings = data["verdict"], data["findings"]
     if (verdict == "APPROVE" and findings) or (verdict == "NEEDS_FIXES" and not findings):
         raise Blocked("Review verdict contradicts its findings.")
-    record({"session_id": session, "requested_model": model, "requested_effort": effort, "candidate": candidate,
+    record({"session_id": session, "requested_model": model, "requested_effort": effort,
+            "requested_sandbox": sandbox, "candidate": candidate,
             "verdict": verdict, "summary": data["summary"], "findings": findings})
     return {"APPROVE": 0, "NEEDS_FIXES": 3, "BLOCKED": 1}[verdict]
 
@@ -254,7 +259,15 @@ def main():
     parser.add_argument("--model", help="Override the configured model ID for this call")
     parser.add_argument("--effort", choices=sorted(EFFORT_LEVELS),
                         help="Override the configured reasoning effort for this call")
+    parser.add_argument("--sandbox", choices=sorted(REVIEW_SANDBOXES),
+                        help="Override the configured Codex review sandbox for this call (review only)")
     args = parser.parse_args()
+    if args.role == "design" and args.sandbox is not None:
+        parser.error("--sandbox is for review only")
+    sandbox = args.sandbox if args.sandbox is not None else os.environ.get(
+        "AGENTIC_REVIEW_SANDBOX", DEFAULT_REVIEW_SANDBOX)
+    if args.role == "review" and sandbox not in REVIEW_SANDBOXES:
+        parser.error("invalid AGENTIC_REVIEW_SANDBOX")
     model_setting = "AGENTIC_DESIGN_MODEL" if args.role == "design" else "AGENTIC_REVIEW_MODEL"
     model_default = DEFAULT_DESIGN_MODEL if args.role == "design" else DEFAULT_REVIEW_MODEL
     model = args.model if args.model is not None else os.environ.get(model_setting, model_default)
@@ -281,7 +294,7 @@ def main():
         refuse_local_managed_config(args.role)
         if args.role == "design":
             return design(prompt, args.resume, child_env, effort, model)
-        return review(prompt, args.resume, args.candidate, child_env, effort, model)
+        return review(prompt, args.resume, args.candidate, child_env, effort, model, sandbox)
     except (Blocked, ValueError, OSError, TypeError) as exc:
         # Do not print a malformed payload (which might contain sensitive text).
         message = str(exc) if isinstance(exc, Blocked) else "CLI unavailable or returned invalid JSON."

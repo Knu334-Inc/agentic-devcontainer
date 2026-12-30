@@ -71,7 +71,7 @@ if case == "nonzero":
 """
 
 class RoleTests(unittest.TestCase):
-    def invoke(self, role, case="ok", resume=None, effort=None, overrides=None, model=None):
+    def invoke(self, role, case="ok", resume=None, effort=None, overrides=None, model=None, sandbox=None):
         with tempfile.TemporaryDirectory() as directory:
             d = Path(directory)
             for name in ("claude", "codex"):
@@ -87,6 +87,7 @@ class RoleTests(unittest.TestCase):
             env.pop("AGENTIC_REVIEW_EFFORT", None)
             env.pop("AGENTIC_DESIGN_MODEL", None)
             env.pop("AGENTIC_REVIEW_MODEL", None)
+            env.pop("AGENTIC_REVIEW_SANDBOX", None)
             env.update(overrides or {})
             # Inject only a unit-test launcher directory into the imported
             # module; the installed helper never consults PATH or an env override.
@@ -99,6 +100,8 @@ class RoleTests(unittest.TestCase):
                 args += ["--effort", effort]
             if model is not None:
                 args += ["--model", model]
+            if sandbox is not None:
+                args += ["--sandbox", sandbox]
             if role == "review":
                 args += ["--candidate", "abc123"]
             if resume:
@@ -155,7 +158,7 @@ class RoleTests(unittest.TestCase):
                     self.assertEqual(c["name"], provider)
                     self.assertEqual(c["args"][c["args"].index(flag)+1], expected)
                     self.assertEqual(json.loads(r.stdout)["requested_model"], expected)
-                    self.assertIn("plan" if role=="design" else "read-only", c["args"])
+                    self.assertIn("plan" if role=="design" else "danger-full-access", c["args"])
 
     def test_invalid_model_never_launches_cli(self):
         for role, model, overrides in (
@@ -230,7 +233,7 @@ class RoleTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(r.stdout, "")
 
-    def test_review_pins_model_and_read_only(self):
+    def test_review_pins_model_and_defaults_to_container_isolation(self):
         r, c = self.invoke("review")
         self.assertEqual(r.returncode, 0, r.stderr)
         report = json.loads(r.stdout)
@@ -239,7 +242,10 @@ class RoleTests(unittest.TestCase):
         self.assertIn("gpt-6.3-astra", c["args"])
         self.assertIn('model_reasoning_effort="max"', c["args"])
         self.assertIn('approval_policy="never"', c["args"])
-        self.assertIn("read-only", c["args"])
+        self.assertEqual(c["args"][c["args"].index("-s")+1], "danger-full-access")
+        self.assertEqual(report["requested_sandbox"],"danger-full-access")
+        self.assertIn("do not edit",c["stdin"])
+        self.assertIn("container",r.stderr.lower())
         self.assertIn("--output-schema", c["args"])
         self.assertNotIn('forced_login_method="chatgpt"', c["args"])
         self.assertIn('cli_auth_credentials_store="file"', c["args"])
@@ -247,6 +253,32 @@ class RoleTests(unittest.TestCase):
         self.assertFalse(c["has_api_key"])
         self.assertIn("abc123", c["stdin"])
         self.assertIn("Inspect candidate", c["stdin"])
+
+    def test_review_sandbox_precedence_and_invalid_values(self):
+        for explicit, setting, expected in (
+            (None, "read-only", "read-only"),
+            ("read-only", "danger-full-access", "read-only"),
+            ("danger-full-access", "read-only", "danger-full-access"),
+        ):
+            with self.subTest(explicit=explicit, setting=setting):
+                r,c=self.invoke("review",sandbox=explicit,overrides={"AGENTIC_REVIEW_SANDBOX":setting})
+                self.assertEqual(r.returncode,0,r.stderr)
+                self.assertEqual(c["args"][c["args"].index("-s")+1],expected)
+                self.assertEqual(json.loads(r.stdout)["requested_sandbox"],expected)
+        for explicit, setting in ((None,"workspace-write"),(None,""),("invalid","read-only")):
+            r,c=self.invoke("review",sandbox=explicit,overrides={"AGENTIC_REVIEW_SANDBOX":setting})
+            self.assertNotEqual(r.returncode,0)
+            self.assertEqual(c,{})
+        r,c=self.invoke("design",sandbox="danger-full-access")
+        self.assertNotEqual(r.returncode,0)
+        self.assertEqual(c,{})
+
+    def test_read_only_failure_never_downgrades_to_full_access(self):
+        r,c=self.invoke("review",case="blocked",sandbox="read-only")
+        self.assertEqual(r.returncode,1)
+        self.assertEqual(c["args"][c["args"].index("-s")+1],"read-only")
+        self.assertEqual(json.loads(r.stdout)["requested_sandbox"],"read-only")
+        self.assertEqual(json.loads(r.stdout)["verdict"],"BLOCKED")
 
     def test_review_resume_uses_explicit_session(self):
         r, c = self.invoke("review", resume="reviewer-1")
