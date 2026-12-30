@@ -1,8 +1,11 @@
 # agentic-devcontainer
 
-Claude Code / Codex CLIプロジェクト向けDevContainerテンプレート。  
+Claude Code / Codex CLI / Antigravity CLI プロジェクト向けDevContainerテンプレート。
+
 デフォルトで[Context7](https://context7.com/)・[Playwright CLI](https://playwright.dev/)をセットアップする。  
 Claude Code・Codex CLI 両方から Context7 を利用可能。
+
+Antigravity から Superpowers を使い、Gemini 4 Neon (xhigh) で進行、Claude Opus 5.6 (max) で設計、GPT-6.3 Astra (max) で独立レビューするオプション構成も利用可能。初回認証と使い方は [3 モデル構成](docs/three-model-orchestration.md) を参照。
 
 ## 前提要件
 
@@ -12,7 +15,7 @@ Claude Code・Codex CLI 両方から Context7 を利用可能。
 ## 要修正箇所
 
 - **CLAUDE.md** — プロジェクト概要を記載する必要あり。`AGENTS.md` はこのファイルへのシンボリックリンクのため、Codex CLI も同じ内容を参照する。
-- **.devcontainer/.env.sample** — .envにコピーの上、`GH_TOKEN`・`GIT_USER_EMAIL`・`GIT_USER_NAME` を設定する必要あり（`CONTEXT7_API_KEY` はContext7を利用する場合、`OPENAI_API_KEY` はCodex CLIを利用する場合に設定）。
+- **.devcontainer/.env.sample** — .envにコピーの上、`GH_TOKEN`・`GIT_USER_EMAIL`・`GIT_USER_NAME` を設定する必要あり（`CONTEXT7_API_KEY` はContext7を利用する場合、`ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY` はClaudeのプロキシ/APIを明示的に利用する場合のみ設定。サブスクリプションによるCLI認証にAPIキーは不要）。
 - **.devcontainer/init-firewall.sh** — Claude Codeのアクセス制限のため指定ドメイン以外へのアクセスを拒否している。  
 許可ドメインを追加する場合は`# Resolve and add other allowed domains`セクションにドメイン追加する。  
 デフォルトでは`Github` `Google` `Anthropic API` `VSCode関連` `NPMレジストリ` `Context7` `OpenAI API`を許可。
@@ -44,7 +47,7 @@ git clone <新規リポジトリのGithubリンク>
 ```
 7. VS Codeでローカルリポジトリを開く。
 8. コンテナーで現在のフォルダを開く を実行する。
-9. ターミナルを開くとClaude Codeが使用可能となる。
+9. ターミナルを開くと Claude Code・Codex CLI・Antigravity CLI が使用可能となる。各CLIの認証は利用者が行う。
 
 ## テンプレートの更新取り込み方法
 

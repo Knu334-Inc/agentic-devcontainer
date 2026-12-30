@@ -31,6 +31,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   curl \
   ca-certificates \
   bubblewrap \
+  dbus \
+  gnome-keyring \
+  libsecret-1-0 \
   && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Generate the Japanese UTF-8 locale used by the shell and CLI tools.
@@ -62,7 +65,10 @@ RUN mkdir -p /workspace /home/node/.claude && \
   mkdir -p /workspace /home/node/.agents && \
   chown -R node:node /workspace /home/node/.claude && \
   chown -R node:node /workspace /home/node/.codex && \
-  chown -R node:node /workspace /home/node/.agents
+  chown -R node:node /workspace /home/node/.agents && \
+  mkdir -p /home/node/.gemini /home/node/.local/share/keyrings && \
+  chown -R node:node /home/node/.gemini /home/node/.local && \
+  chmod 0700 /home/node/.gemini /home/node/.local/share/keyrings
 
 WORKDIR /workspace
 
@@ -92,6 +98,9 @@ COPY init-git.sh /usr/local/bin/
 COPY init-playwright-cli.sh /usr/local/bin/
 COPY init-statusline.sh /usr/local/bin/
 COPY statusline.sh /usr/local/lib/claude-statusline.sh
+COPY agentic-role.py /usr/local/bin/agentic-role
+COPY agentic-session.sh /usr/local/bin/agentic-session
+RUN chmod 0755 /usr/local/bin/agentic-role /usr/local/bin/agentic-session
 RUN chmod +x /usr/local/bin/init-firewall.sh /usr/local/bin/init-context7.sh /usr/local/bin/init-git.sh /usr/local/bin/init-playwright-cli.sh /usr/local/bin/init-statusline.sh /usr/local/lib/claude-statusline.sh && \
   echo "node ALL=(root) NOPASSWD: /usr/local/bin/init-firewall.sh" > /etc/sudoers.d/node-firewall && \
   chmod 0440 /etc/sudoers.d/node-firewall
@@ -126,6 +135,13 @@ RUN curl -fsSL https://claude.ai/install.sh | zsh && \
   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 
 RUN echo 'alias codex="codex --no-daemon"' >> ~/.zshrc
+
+# Install Antigravity CLI as the non-root user. The installer supports Linux
+# arm64 and amd64; the local bin directory is already added to PATH below.
+RUN installer=$(mktemp) && \
+  curl -fsSL https://antigravity.google/cli/install.sh -o "$installer" && \
+  bash "$installer" --skip-path --skip-aliases && \
+  rm "$installer" && "$HOME/.local/bin/agy" --version
 
 # Install Chromium for Playwright
 RUN playwright-cli install-browser chromium

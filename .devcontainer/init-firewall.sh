@@ -90,6 +90,19 @@ done < <(echo "$google_ranges" | jq -r '.prefixes[] | select(.ipv4Prefix != null
 for domain in \
     "registry.npmjs.org" \
     "api.anthropic.com" \
+    "claude.ai" \
+    "platform.claude.com" \
+    "downloads.claude.ai" \
+    "antigravity.google" \
+    "accounts.google.com" \
+    "oauth2.googleapis.com" \
+    "cloudcode-pa.googleapis.com" \
+    "daily-cloudcode-pa.googleapis.com" \
+    "aicode.googleapis.com" \
+    "storage.googleapis.com" \
+    "antigravity-cli-auto-updater-974169037036.us-central1.run.app" \
+    "raw.githubusercontent.com" \
+    "codeload.github.com" \
     "marketplace.visualstudio.com" \
     "vscode.blob.core.windows.net" \
     "update.code.visualstudio.com" \

@@ -1,0 +1,67 @@
+# 3 モデル構成（Antigravity + Superpowers）
+
+既存の Claude Code と Codex CLI に Antigravity CLI を追加する。3 つとも自分のアカウントでログインして使う。Superpowers 本体はフォークせず、Antigravity の `GEMINI.md` と専用 Skill で分担を指定する。
+
+| 役割 | モデル | CLI |
+| --- | --- | --- |
+| オーケストレーター・実装管理 | Gemini 4 Neon xhigh | agy |
+| 設計・実装計画 | Claude Opus 5.6 max | claude |
+| 独立レビュー | GPT-6.3 Astra max | codex |
+
+## 初回セットアップ
+
+1. DevContainer を再ビルドする。既存の Claude/Codex のボリュームはそのまま、新しい `antigravity-config` と `antigravity-keyrings` ボリュームを追加する。
+2. Linux の Secret Service を利用するため、コンテナのターミナルで次を実行する。パスワードはログインキーチェーンの新規作成・解除に使うローカルのパスワード。Google のパスワードではない。空のパスワードやファイルへの平文保存は使わない。
+
+   ```bash
+   agentic-session
+   ```
+
+   以降の操作は同じ D-Bus セッション（起動された Zsh）で行う。コンテナを再作成してもボリュームは残るが、新しいセッションではキーチェーンの解除が必要。Secret Service の接続や解除に失敗したら先へ進まず、[公式トラブルシューティング](https://antigravity.google/docs/cli/troubleshooting/)を確認する。
+
+3. 各 CLI を認証する。既存の `ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY` によるプロキシ認証を使っている場合は、直接のサブスクリプションログインに必要な設定を意識して切り替える。実際の .env は自動編集しない。API キーはこの構成に必須ではない。
+
+   ```bash
+   agy login --no-browser
+   env -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude auth login
+   codex login
+   ```
+
+   ブラウザでの認証はホスト側で行う。Google AI Pro/Ultra 等で Neon が利用可能か、Claude と Codex でも指定モデル・推論レベルが利用可能か確認する。Codex のブラウザ認証が難しい場合は `codex login --device-auth` を利用できる環境で試す。API への自動フォールバックは構成しない。各サービスの利用枠・追加利用料金は契約に従う。
+
+4. Antigravity の公式プラグイン導入手順で Superpowers をインストールする（初回のみ）。
+
+   ```bash
+   agy plugin install https://github.com/obra/superpowers
+   agy models
+   agy --model gemini-4-neon-xhigh
+   ```
+
+   `/skills` で Superpowers と `agentic-orchestration` が見えることを確認する。専用 Skill は `.agents/skills.json` を通じて `.devcontainer/antigravity-skills/` から読み込むため、Codex の通常の `.agents/skills/` や Claude の `.claude/skills/` へはコピーしない。個別に Claude/Codex で直接作業する既存の手順は継続できる。
+
+5. あとは Neon に「Superpowers を使って機能を設計・実装して」と依頼する。設計案と計画案は Opus、独立レビューは Astra、実装管理とユーザー承認は Neon が担当する。権限ダイアログが出た場合、内容を確認して該当 helper の実行だけを許可する。ネストした CLI が Antigravity の sandbox 内からネットワークや認証情報にアクセスできない場合も、必要なコマンドだけを個別に許可し、firewall や sandbox を一律に無効化しない。
+
+## CLI helper
+
+`agentic-role design` と `agentic-role review --candidate <ID>` は、依頼プロンプトを標準入力で受け取り、結果の JSON を標準出力に返す。両者ともモデルと推論レベルを明示する。既存の API/proxy 環境変数を子プロセスから除外し、Claude はサブスクリプション認証を確認、Codex は ChatGPT ログインと read-only sandbox を指定する。利用者のグローバル設定・管理ポリシーや契約上の課金設定は別途確認が必要。これは信頼できるローカルリポジトリを対象にした分担であり、同一 OS ユーザーの CLI 間の完全なセキュリティ隔離ではない。
+
+- review の 0 は完全な APPROVE、3 は NEEDS_FIXES、それ以外は BLOCKED/実行失敗。候補 ID や指摘と判定が矛盾すると失敗。
+- `--resume <SESSION_ID>` で同じセッションを再開する。ID を控え、別セッションを誤って再開しない。
+- 実際の候補・取得元・ハッシュ・テストの同一性確認とユーザー承認は Neon が行う。helper の成功だけでは Superpowers 自体の工程完了ではない。
+- ログイン情報、API キー、.env、個人情報をレビュー記録や PR に入れない。
+
+## 検証
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+模擬 CLI によりモデル指定・読取専用・明示 resume・認証拒否・異常終了・矛盾したレビューの拒否を検査する。Docker ビルド後は実際のアカウントで `agy login --status`・`agy models`、通常の Claude/Codex ログイン状態、専用 Skill の発見、短い設計とレビューの試行を確認する。模擬試験は実際のプロバイダー認証や実モデルの応答を保証しない。
+
+## 参考
+
+- [Antigravity CLI インストール・認証](https://antigravity.google/docs/install/)
+- [Antigravity カスタマイズ探索](https://antigravity.google/docs/customization-discovery/)
+- [Superpowers 公式リポジトリ](https://github.com/obra/superpowers)
+- [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)
+- [Codex のモデル利用条件](https://help.openai.com/en/articles/20001354-choosing-a-model-in-chatgpt)

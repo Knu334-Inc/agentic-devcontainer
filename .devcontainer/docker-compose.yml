@@ -18,6 +18,8 @@ services:
       - claude-code-config:/home/node/.claude
       - codex-config:/home/node/.codex
       - codex-agents:/home/node/.agents
+      - antigravity-config:/home/node/.gemini
+      - antigravity-keyrings:/home/node/.local/share/keyrings
       - ${LOCAL_WORKSPACE_FOLDER:-.}/..:/workspace
     environment:
       CLAUDE_CONFIG_DIR: /home/node/.claude
@@ -34,3 +36,5 @@ volumes:
   claude-code-config:
   codex-config:
   codex-agents:
+  antigravity-config:
+  antigravity-keyrings:
