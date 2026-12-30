@@ -17,6 +17,7 @@ flock -n -E 75 "$HOME/.agentic-profile/keyring.lock" dbus-run-session -- bash --
   fi
   printf "%s" "$keyring_password" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
   unset keyring_password
+  timeout --kill-after=2s 15s /usr/local/bin/verify-agentic-keyring.sh
   exec /bin/zsh
 ' || status=$?
 if [ "$status" -eq 75 ]; then

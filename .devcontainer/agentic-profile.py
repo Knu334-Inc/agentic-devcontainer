@@ -1,7 +1,9 @@
 #!/home/node/.local/share/agentic-profile-venv/bin/python
 """Share portable CLI profiles on one Docker host; keep runtime homes local."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
+from collections.abc import Mapping
+from copy import deepcopy
 import fcntl
 import hashlib
 import json
@@ -87,8 +89,16 @@ def global_toml(path, shared=False):
         raise ProfileError("Shared Codex config contains local-only keys.")
     result = tomlkit.document()
     for key in doc:
-        if key not in CODEX_LOCAL_KEYS:
-            result.add(key, doc.item(key))
+        if key in CODEX_LOCAL_KEYS:
+            continue
+        value = deepcopy(doc.item(key))
+        if key == "hooks" and isinstance(value, Mapping) and "state" in value:
+            if shared:
+                raise ProfileError("Shared Codex config contains local-only hook trust; inspect it before syncing.")
+            del value["state"]
+            if not value:
+                continue
+        result.add(key, value)
     # Do not manufacture conflicts for an empty local settings document.
     return tomlkit.dumps(result).encode("utf-8") if result else None
 
@@ -122,7 +132,18 @@ def hash_entry(path, relative, shared=False):
         return hashlib.sha256(json_bytes(data)).hexdigest() if data else None
     if relative == CODEX_CONFIG:
         content = global_toml(path, shared)
-        return hashlib.sha256(content).hexdigest() if content is not None else None
+        if content is None:
+            return None
+        # Formatting changes made while combining local trust and shared
+        # settings are not a change in portable TOML values.
+        def canonical(value):
+            if isinstance(value, dict):
+                return ("table", tuple((key, canonical(val)) for key, val in sorted(value.items())))
+            if isinstance(value, list):
+                return ("array", tuple(canonical(val) for val in value))
+            return (type(value).__name__, repr(value))
+        value = tomlkit.parse(content.decode("utf-8")).unwrap()
+        return hashlib.sha256(repr(canonical(value)).encode("utf-8")).hexdigest()
     if not path.exists():
         return None
     digest = hashlib.sha256()
@@ -200,6 +221,8 @@ def replace_entry(src, dst, relative, to_shared):
             # Only replace portable settings; do not import trust, history
             # policy or a different repo's SQLite/log directory.
             local = parse_toml(dst)
+            hooks = local.get("hooks")
+            local_hook_state = deepcopy(hooks.item("state")) if isinstance(hooks, Mapping) and "state" in hooks else None
             for key in list(local):
                 if key not in CODEX_LOCAL_KEYS:
                     del local[key]
@@ -207,6 +230,12 @@ def replace_entry(src, dst, relative, to_shared):
                 portable = tomlkit.parse(content.decode("utf-8"))
                 for key in portable:
                     local.add(key, portable.item(key))
+            if local_hook_state is not None:
+                if "hooks" not in local:
+                    local.add("hooks", tomlkit.table())
+                if not isinstance(local["hooks"], Mapping):
+                    raise ProfileError("Codex hook configuration cannot preserve local trust state.")
+                local["hooks"].add("state", local_hook_state)
             if local:
                 atomic_bytes(dst, tomlkit.dumps(local).encode("utf-8"))
             else:
@@ -267,15 +296,29 @@ def reconcile(provider, home, shared, prefer=None, allow_pending=False):
     plan, conflicts, final = [], [], {}
     shared_provider = safe_path(shared, provider)
     shared_provider.mkdir(mode=0o700, exist_ok=True)
+    marker = safe_path(shared_provider, ".agentic-initialized-v1.json")
+    initialized = set()
+    if marker.exists():
+        saved = read_json_object(marker)
+        entries = saved.get("initialized")
+        if (saved.get("version") != 1 or not isinstance(entries, list)
+                or not all(isinstance(x, str) and x in ENTRIES[provider] for x in entries)):
+            raise ProfileError("Invalid shared profile initialization receipt.")
+        initialized = set(entries)
+    # A migrated local receipt plus an absent common file must never be
+    # interpreted as an invitation to restore stale authentication.
+    initialized.update(rel for rel, digest in previous.items() if digest is not None)
     for rel in ENTRIES[provider]:
         local = safe_path(home, rel)
         common = safe_path(shared_provider, rel)
         left, right = hash_entry(local, rel), hash_entry(common, rel, shared=True)
+        if right is not None:
+            initialized.add(rel)
         if left == right:
             final[rel] = left
             continue
         if rel not in previous:
-            direction = "shared" if left is None else "local" if right is None else None
+            direction = "shared" if left is None else "local" if right is None and rel not in initialized else None
         elif left == previous[rel]:
             direction = "shared"
         elif right == previous[rel] and (not pending or allow_pending):
@@ -295,6 +338,11 @@ def reconcile(provider, home, shared, prefer=None, allow_pending=False):
     if conflicts:
         raise ProfileError("Local/shared profile conflict for " + ", ".join(conflicts)
                            + f". Inspect the files, then run agentic-profile resolve {provider} --prefer local|shared.")
+    # Persist the ever-initialized set before mutating entries. A failed
+    # publish then requires an explicit choice rather than silently reviving
+    # deleted shared data.
+    initialized.update(rel for rel, digest in final.items() if digest is not None)
+    atomic_bytes(marker, json.dumps({"version": 1, "initialized": sorted(initialized)}).encode())
     for direction, local, common, rel in plan:
         if direction == "backup":
             if local.exists():
@@ -322,6 +370,28 @@ def sync_profile(provider, home, shared, prefer=None):
         return reconcile(provider, home, shared, prefer=prefer)
 
 
+def initialize_profiles(home, shared, commands=None):
+    if commands is None:
+        commands = ["/usr/local/bin/init-playwright-cli.sh",
+                    "/usr/local/bin/init-context7.sh",
+                    "/usr/local/bin/init-statusline.sh"]
+    with ExitStack() as stack:
+        locks = [stack.enter_context(profile_lock(provider, shared))
+                 for provider in ("claude", "codex", "skills")]
+        initial = {provider: reconcile(provider, home, shared)
+                   for provider in ("claude", "codex")}
+        for provider, entries in initial.items():
+            save_state(provider, home, entries, pending=True)
+        for command in commands:
+            result = subprocess.run([command], check=False,
+                                    env={**os.environ, "HOME": str(home)},
+                                    pass_fds=tuple(lock.fileno() for lock in locks))
+            if result.returncode != 0:
+                raise ProfileError(f"Initializer failed: {Path(command).name}. Partial changes remain local.")
+        for provider in initial:
+            reconcile(provider, home, shared, allow_pending=True)
+
+
 def foreground_args(provider, args):
     # The explicit -- separator ends the CLI options, so a prompt may still
     # contain words such as "server" or "remote-control".
@@ -331,21 +401,29 @@ def foreground_args(provider, args):
     # command names. Check other positional tokens even after global options.
     value_flags = {"-p", "--print", "-m", "--model", "--effort", "--settings",
                    "--name", "--session-id", "--resume", "--config", "-c",
-                   "--project", "--mode"}
+                   "--project", "--mode", "--prompt", "-i", "--prompt-interactive"}
     words = [arg for i, arg in enumerate(cli_args) if not arg.startswith("-")
              and (i == 0 or cli_args[i - 1] not in value_flags)]
     if provider == "agy":
         if (flags.intersection(("--server", "--hub", "--remote-agent"))
                 or any(arg in ("server", "agentview", "remote-control", "acp") for arg in words)):
             raise ProfileError("Shared-profile mode uses foreground agy; detached servers are not supported.")
-        if "--remote-control" in flags or not args or args[0].startswith("-") and args[0] not in ("--version", "-v", "--help", "-h"):
-            return ["--no-server", *args] if "--no-server" not in args else args
+        if args not in (["--version"], ["-v"], ["--help"], ["-h"]):
+            if any(arg.startswith("--no-server=") for arg in cli_args):
+                raise ProfileError("Use --no-server without a value in shared-profile mode.")
+            return ["--no-server", *args] if "--no-server" not in cli_args else args
     if provider == "claude":
-        if (flags.intersection(("--bg", "--desktop", "--remote", "--cloud"))
+        if (flags.intersection(("--bg", "--background", "--desktop", "--remote", "--cloud"))
                 or any(arg in ("agents", "daemon", "respawn") for arg in words)):
             raise ProfileError("Shared-profile mode uses foreground Claude sessions only.")
-    if provider == "codex" and "--no-daemon" not in args:
-        return ["--no-daemon", *args]
+    if provider == "codex":
+        # Explicit app-server/daemon management bypasses the global
+        # --no-daemon flag. Only foreground remote-control is supported.
+        if ("app-server" in words or
+                ("remote-control" in words and any(w in words for w in ("start", "stop", "pair", "restart")))):
+            raise ProfileError("Shared-profile mode does not support Codex daemon management.")
+        if "--no-daemon" not in cli_args:
+            return ["--no-daemon", *args]
     return args
 
 
@@ -353,7 +431,39 @@ def run_profile(provider, args, home, shared, binary):
     args = foreground_args(provider, args)
     with profile_lock(provider, shared) as lock:
         entries = reconcile(provider, home, shared)
+        if provider == "agy" and os.environ.get("AGENTIC_ORCHESTRATOR_MODE") == "1":
+            config = read_json_object(safe_path(home, AGY_CONFIG))
+            if config.get("gcp"):
+                raise ProfileError("Orchestrator requires Google account login, not a configured Cloud project. Use agy directly for other providers.")
+        # Status commands may themselves refresh and persist credentials.
+        # Mark the whole transaction pending before the first subprocess.
         save_state(provider, home, entries, pending=True)
+        if provider == "claude" and os.environ.get("AGENTIC_CLAUDE_DESIGN") == "1":
+            # Run the status check and actual design call under this same
+            # shared lock, after importing the current credential.
+            auth = subprocess.run([str(binary), "auth", "status"], check=False,
+                                  text=True, capture_output=True, stdin=subprocess.DEVNULL,
+                                  env={**os.environ, "HOME": str(home)}, pass_fds=(lock.fileno(),))
+            try:
+                status = json.loads(auth.stdout)
+            except ValueError:
+                status = None
+            if (auth.returncode != 0 or not isinstance(status, dict)
+                    or status.get("loggedIn") is not True or status.get("authMethod") != "claude.ai"):
+                raise ProfileError("Scripted Claude design requires subscription login; no changes were published to the shared profile.")
+        if provider == "codex" and os.environ.get("AGENTIC_CODEX_REVIEW") == "1":
+            # Check the same file credential store the review uses, under the
+            # provider lock. Do not force a login restriction that logs out
+            # existing API users. Never relay status output (may show a key).
+            config = tomlkit.parse(safe_path(home, CODEX_CONFIG).read_text()) if safe_path(home, CODEX_CONFIG).exists() else {}
+            if config.get("cli_auth_credentials_store", "file") != "file":
+                raise ProfileError("Scripted Codex review requires file-based ChatGPT login; existing credentials are unchanged.")
+            status = subprocess.run([str(binary), "--no-daemon", "-c", 'cli_auth_credentials_store="file"',
+                                     "-c", 'model_provider="openai"', "login", "status"],
+                                    check=False, text=True, capture_output=True, stdin=subprocess.DEVNULL,
+                                    env={**os.environ, "HOME": str(home)}, pass_fds=(lock.fileno(),))
+            if status.returncode != 0 or "Logged in using ChatGPT" not in status.stderr.splitlines():
+                raise ProfileError("Scripted Codex review requires ChatGPT login; no changes were published to the shared profile.")
         result = subprocess.run([str(binary), *args], check=False,
                                 env={**os.environ, "HOME": str(home)},
                                 pass_fds=(lock.fileno(),))
@@ -382,10 +492,18 @@ def main():
                 raise ProfileError("Nonstandard CODEX_HOME is not supported in shared-profile mode.")
             return run_profile(invoked, sys.argv[1:], home, shared, binaries[invoked])
         parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument("action", choices=("sync", "resolve"))
-        parser.add_argument("provider", choices=ROOTS)
+        parser.add_argument("action", choices=("sync", "resolve", "initialize"))
+        parser.add_argument("provider", choices=ROOTS, nargs="?")
         parser.add_argument("--prefer", choices=("local", "shared"))
         args = parser.parse_args()
+        if args.action == "initialize":
+            if args.provider is not None or args.prefer is not None:
+                parser.error("initialize does not take a provider or --prefer")
+            initialize_profiles(home, shared)
+            print("Agentic profiles initialized.")
+            return 0
+        if args.provider is None:
+            parser.error("sync and resolve require a provider")
         if (args.action == "resolve") != (args.prefer is not None):
             parser.error("resolve requires --prefer; sync does not take --prefer")
         sync_profile(args.provider, home, shared, args.prefer)

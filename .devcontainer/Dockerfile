@@ -1,5 +1,23 @@
 ARG IMAGEARCH
-FROM ${IMAGEARCH:-arm64v8/}node:26-trixie-slim
+FROM ${IMAGEARCH:-arm64v8/}node:26-trixie-slim AS playwright-cache-preparer
+
+# The prefetch image has no AI clients, project source or authentication.
+# Both build targets share this exact Playwright CLI installation.
+ARG PLAYWRIGHT_CLI_VERSION=0.1.27
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates util-linux && \
+  apt-get clean && rm -rf /var/lib/apt/lists/* && \
+  npm install -g "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}"
+COPY init-playwright-browser.sh /usr/local/bin/
+RUN chmod 0755 /usr/local/bin/init-playwright-browser.sh && \
+  mkdir -p /home/node/.cache && \
+  ln -s "/home/node/.cache/agentic-playwright/linux-$(uname -m)" /home/node/.cache/agentic-playwright-current && \
+  chown -R node:node /home/node/.cache
+ENV PLAYWRIGHT_BROWSERS_PATH="/home/node/.cache/agentic-playwright-current"
+ENV PLAYWRIGHT_SKIP_BROWSER_GC=1
+USER node
+
+FROM playwright-cache-preparer AS devcontainer
+USER root
 
 ARG TZ
 ENV TZ="$TZ"
@@ -33,6 +51,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   bubblewrap \
   dbus \
   gnome-keyring \
+  libglib2.0-bin \
   libsecret-1-0 \
   util-linux \
   && apt-get clean && rm -rf /var/lib/apt/lists/*
@@ -86,9 +105,9 @@ RUN ARCH=$(dpkg --print-architecture) && \
 # Install Context7
 RUN npm install -g ctx7
 
-# Install Playwright CLI
-RUN npm install -g @playwright/cli@latest && \
-  npx playwright install-deps
+# Install Playwright system dependencies only (CLI comes from shared build stage).
+RUN PW_PACKAGE=$(node -p 'require.resolve("playwright/package.json", {paths:[process.argv[1]]})' "$(npm root -g)/@playwright/cli") && \
+  node "$(dirname "$PW_PACKAGE")/cli.js" install-deps
 
 # Install Codex
 RUN npm i -g @openai/codex
@@ -101,20 +120,20 @@ COPY init-firewall.sh /usr/local/bin/
 COPY init-context7.sh /usr/local/bin/
 COPY init-git.sh /usr/local/bin/
 COPY init-playwright-cli.sh /usr/local/bin/
-COPY init-playwright-browser.sh /usr/local/bin/
 COPY init-statusline.sh /usr/local/bin/
 COPY statusline.sh /usr/local/lib/claude-statusline.sh
 COPY agentic-role.py /usr/local/bin/agentic-role
 COPY agentic-session.sh /usr/local/bin/agentic-session
+COPY verify-agentic-keyring.sh /usr/local/bin/verify-agentic-keyring.sh
 COPY agentic-neon.sh /usr/local/bin/agentic-orchestrator
 COPY agentic-profile.py /usr/local/lib/agentic-profile.py
 COPY init-agentic-profile.sh /usr/local/bin/init-agentic-profile.sh
-RUN chmod 0755 /usr/local/bin/agentic-role /usr/local/bin/agentic-orchestrator /usr/local/bin/agentic-session /usr/local/bin/init-agentic-profile.sh /usr/local/lib/agentic-profile.py && \
+RUN chmod 0755 /usr/local/bin/agentic-role /usr/local/bin/agentic-orchestrator /usr/local/bin/agentic-session /usr/local/bin/verify-agentic-keyring.sh /usr/local/bin/init-agentic-profile.sh /usr/local/lib/agentic-profile.py && \
   ln -s /usr/local/bin/agentic-orchestrator /usr/local/bin/agentic-neon && \
   mkdir -p /opt/agentic/bin && \
   ln -s /usr/local/lib/agentic-profile.py /usr/local/bin/agentic-profile && \
   for cli in claude codex agy; do ln -s /usr/local/lib/agentic-profile.py "/opt/agentic/bin/$cli"; done
-RUN chmod +x /usr/local/bin/init-firewall.sh /usr/local/bin/init-context7.sh /usr/local/bin/init-git.sh /usr/local/bin/init-playwright-cli.sh /usr/local/bin/init-playwright-browser.sh /usr/local/bin/init-statusline.sh /usr/local/lib/claude-statusline.sh && \
+RUN chmod +x /usr/local/bin/init-firewall.sh /usr/local/bin/init-context7.sh /usr/local/bin/init-git.sh /usr/local/bin/init-playwright-cli.sh /usr/local/bin/init-statusline.sh /usr/local/lib/claude-statusline.sh && \
   echo "node ALL=(root) NOPASSWD: /usr/local/bin/init-firewall.sh" > /etc/sudoers.d/node-firewall && \
   chmod 0440 /etc/sudoers.d/node-firewall
 
@@ -155,13 +174,6 @@ RUN installer=$(mktemp) && \
   curl -fsSL https://antigravity.google/cli/install.sh -o "$installer" && \
   bash "$installer" --skip-path --skip-aliases && \
   rm "$installer" && "$HOME/.local/bin/agy" --version
-
-# Browser binaries live in a mounted cache, not in the image layers.
-# Keep Linux architectures separated on hosts that also run emulated images.
-RUN mkdir -p "$HOME/.cache" && \
-  ln -s "$HOME/.cache/agentic-playwright/linux-$(uname -m)" "$HOME/.cache/agentic-playwright-current"
-ENV PLAYWRIGHT_BROWSERS_PATH="/home/node/.cache/agentic-playwright-current"
-ENV PLAYWRIGHT_SKIP_BROWSER_GC=1
 
 # Install uv and make its managed Python available to all container shells.
 ENV PATH="/home/node/.local/bin:${PATH}"

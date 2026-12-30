@@ -15,17 +15,32 @@ from pathlib import Path
 name = Path(sys.argv[0]).name
 args = sys.argv[1:]
 case = os.environ["TEST_CASE"]
-if name == "claude" and args == ["auth", "status"]:
-    print(json.dumps({"loggedIn": True, "authMethod": "api_key" if case == "api" else "claude.ai"}))
-    sys.exit(0)
+if name == "claude" and case == "api":
+    assert os.environ.get("AGENTIC_CLAUDE_DESIGN") == "1"
+    sys.exit(1)
 Path(os.environ["TEST_CAPTURE"]).write_text(json.dumps({
     "name": name, "args": args, "stdin": sys.stdin.read(),
     "has_proxy": "ANTHROPIC_BASE_URL" in os.environ,
-    "has_api_key": "OPENAI_API_KEY" in os.environ or "ANTHROPIC_API_KEY" in os.environ
+    "has_api_key": "OPENAI_API_KEY" in os.environ or "ANTHROPIC_API_KEY" in os.environ,
+    "disable_fallback": os.environ.get("CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK"),
+    "effort_env": os.environ.get("CLAUDE_CODE_EFFORT_LEVEL"),
+    "scripted_review": os.environ.get("AGENTIC_CODEX_REVIEW"),
+    "scripted_design": os.environ.get("AGENTIC_CLAUDE_DESIGN")
 }))
 if name == "claude":
-    print(json.dumps({"type":"result", "subtype":"success", "is_error":case == "design_error",
-                      "session_id":"designer-1", "result":"# Design"}))
+    model=args[args.index("--model")+1]
+    actual="claude-sonnet-5-6" if model=="sonnet[1m]" else model
+    if case=="wrong_model":
+        actual="claude-sonnet-5"
+    data={"type":"result", "subtype":"success", "is_error":case == "design_error",
+          "session_id":"designer-1", "result":"# Design","modelUsage":{actual:{"inputTokens":1}}}
+    if "stream-json" in args:
+        print(json.dumps({"type":"system","subtype":"init","model":actual,"session_id":"designer-1"}))
+        if case!="no_model_evidence":
+            main="claude-sonnet-5" if case=="late_fallback" else actual
+            print(json.dumps({"type":"assistant","parent_tool_use_id":None,
+                              "message":{"model":main,"content":[{"type":"text","text":"# Design"}]}}))
+    print(json.dumps(data))
     sys.exit(0)
 def emit(obj):
     print(json.dumps(obj))
@@ -73,7 +88,13 @@ class RoleTests(unittest.TestCase):
             env.pop("AGENTIC_DESIGN_MODEL", None)
             env.pop("AGENTIC_REVIEW_MODEL", None)
             env.update(overrides or {})
-            args = [sys.executable, str(ROLE), role]
+            # Inject only a unit-test launcher directory into the imported
+            # module; the installed helper never consults PATH or an env override.
+            harness = ("import importlib.util,sys,pathlib;"
+                       "spec=importlib.util.spec_from_file_location('role',sys.argv.pop(1));"
+                       "mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod);"
+                       "mod.WRAPPER_DIR=pathlib.Path(sys.argv.pop(1));sys.exit(mod.main())")
+            args = [sys.executable, "-c", harness, str(ROLE), str(d), role]
             if effort is not None:
                 args += ["--effort", effort]
             if model is not None:
@@ -102,13 +123,14 @@ class RoleTests(unittest.TestCase):
     def test_design_effort_precedence(self):
         for effort, overrides, expected in (
             (None, {"AGENTIC_DESIGN_EFFORT": "high"}, "high"),
-            ("low", {"AGENTIC_DESIGN_EFFORT": "high"}, "low"),
+            ("low", {"AGENTIC_DESIGN_EFFORT": "high", "CLAUDE_CODE_EFFORT_LEVEL":"max"}, "low"),
         ):
             with self.subTest(effort=effort):
                 r, c = self.invoke("design", effort=effort, overrides=overrides)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual(c["args"][c["args"].index("--effort")+1], expected)
                 self.assertEqual(json.loads(r.stdout)["requested_effort"], expected)
+                self.assertIsNone(c["effort_env"])
 
     def test_review_effort_precedence(self):
         for effort, overrides, expected in (
@@ -156,6 +178,39 @@ class RoleTests(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0)
                 self.assertEqual(c, {})
 
+    def test_design_system_instruction_and_strict_provider_configuration(self):
+        r,c=self.invoke("design")
+        self.assertEqual(r.returncode,0,r.stderr)
+        args=c["args"]
+        self.assertIn("--safe-mode",args)
+        self.assertEqual(args[args.index("--setting-sources")+1],"")
+        self.assertIn("--strict-mcp-config",args)
+        self.assertIn("designer, not the orchestrator",args[args.index("--append-system-prompt")+1])
+        self.assertEqual(args[args.index("--output-format")+1],"stream-json")
+        self.assertEqual(c["disable_fallback"],"1")
+        self.assertEqual(c["scripted_design"],"1")
+        self.assertEqual(json.loads(r.stdout)["actual_model"],"claude-opus-5-6")
+
+    def test_design_model_fallback_and_missing_evidence_are_not_success(self):
+        for case in ("wrong_model","late_fallback","no_model_evidence"):
+            with self.subTest(case=case):
+                r,_=self.invoke("design",case)
+                self.assertNotEqual(r.returncode,0)
+                self.assertEqual(r.stdout,"")
+
+    def test_claude_context_suffix_alias_supported(self):
+        r,c=self.invoke("design",model="sonnet[1m]")
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertIn("sonnet[1m]",c["args"])
+        self.assertEqual(json.loads(r.stdout)["actual_model"],"claude-sonnet-5-6")
+
+    def test_review_ignores_custom_config_and_disables_external_execution_hooks(self):
+        r,c=self.invoke("review")
+        self.assertEqual(r.returncode,0,r.stderr)
+        for flag in ("--ignore-user-config","--ignore-rules",'features.hooks=false','features.plugins=false','features.apps=false'):
+            self.assertIn(flag,c["args"])
+        self.assertTrue(any('trust_level="untrusted"' in a for a in c["args"]))
+
     def test_design_requires_subscription(self):
         r, c = self.invoke("design", "api")
         self.assertNotEqual(r.returncode, 0)
@@ -178,7 +233,9 @@ class RoleTests(unittest.TestCase):
         self.assertIn('approval_policy="never"', c["args"])
         self.assertIn("read-only", c["args"])
         self.assertIn("--output-schema", c["args"])
-        self.assertIn('forced_login_method="chatgpt"', c["args"])
+        self.assertNotIn('forced_login_method="chatgpt"', c["args"])
+        self.assertIn('cli_auth_credentials_store="file"', c["args"])
+        self.assertEqual(c["scripted_review"],"1")
         self.assertFalse(c["has_api_key"])
         self.assertIn("abc123", c["stdin"])
         self.assertIn("Inspect candidate", c["stdin"])

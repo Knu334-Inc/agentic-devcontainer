@@ -26,7 +26,7 @@ Docker Engine と Compose は volume subpath をサポートする版が必要�
 bash .devcontainer/init-agentic-storage.sh redpower
 ```
 
-このコマンドは共通ボリュームを作成し、対象リポジトリのサブディレクトリと必要な共通領域を準備する。同じコマンドを再実行してもデータは上書きしない。作成時の UID/GID は node の標準値 1000:1000。Linux で DevContainer の node UID/GID を変更する場合は `AGENTIC_STORAGE_UID` と `AGENTIC_STORAGE_GID` を実際の値に合わせる。同じ共有ボリュームでは同じ UID/GID を使う。既存領域の所有者やモードが異なる場合は自動変更せず失敗する。
+このコマンドは共通ボリュームを作成し、対象リポジトリのサブディレクトリと必要な共通領域を準備する。同じコマンドを再実行してもデータは上書きしない。作成時の UID/GID は node の標準値 1000:1000。Linux で DevContainer の node UID/GID を変更する場合は `AGENTIC_STORAGE_UID` と `AGENTIC_STORAGE_GID` を実際の値に合わせる。同じ共有ボリュームでは同じ UID/GID を使う。ホスト初期準備の環境変数に加え、`.env` の `AGENTIC_STORAGE_UID` / `AGENTIC_STORAGE_GID` も同じ値にする（ブラウザ取得用コンテナの実行ユーザーにも使用）。既存領域の所有者やモードが異なる場合は自動変更せず失敗する。
 
 出力された2行を既存の `.devcontainer/.env` に設定する（自動上書きしない）。
 
@@ -44,7 +44,7 @@ AGENTIC_PROJECT_ID=redpower
 実際の allowlist は [agentic-profile.py](../.devcontainer/agentic-profile.py) にある。新しい・不明なファイルを自動で共有しない。
 
 - **Claude Code:** `~/.claude/.credentials.json`、`settings.json`、ユーザー全体の CLAUDE.md、Skills/agents/commands/rules。会話、チェックポイント、プロジェクト別メモリ、履歴、アカウントとプロジェクト情報が混在する `~/.claude.json`、プロジェクトスコープを含むプラグイン登録状態はローカルに残す。
-- **Codex:** `~/.codex/auth.json`、`config.toml` のグローバル部分、ユーザーの AGENTS.md、Skills/prompts/rules。 `projects`（信頼設定）、`sqlite_home`、`log_dir`、`history` の設定はローカルの値を維持。セッション/アーカイブ、SQLite DB、索引、ログを共有しない。
+- **Codex:** `~/.codex/auth.json`、`config.toml` のグローバル部分、ユーザーの AGENTS.md、Skills/prompts/rules。 `projects`（信頼設定）、`hooks.state`（hook のプロジェクト信頼記録）、`sqlite_home`、`log_dir`、`history` の設定はローカルの値を維持。セッション/アーカイブ、SQLite DB、索引、ログを共有しない。
 - **Antigravity:** キーチェーン認証と `~/.gemini/antigravity-cli/settings.json` のグローバル部分、`~/.gemini/config/` 内の指定したグローバルカスタマイズ（Superpowers プラグインを含む）を共有する。 `trustedWorkspaces`、プロジェクト一覧、会話DB、brain、最後に開いた会話のキャッシュ、ログはローカル。キーチェーンに接続できない場合の認証ファイルへのフォールバックは共有対象外。
 
 特に各コンテナ内の作業パスは `/workspace` で共通なので、**そのパスへの信頼設定は共有しない**。ユーザーが明示的に設定したグローバル権限・Skills・プラグインは共通になる。信用できる自分のリポジトリだけで利用すること。
@@ -54,19 +54,21 @@ AGENTIC_PROJECT_ID=redpower
 1. 最初のリポジトリで DevContainer を再ビルドし、[3モデル構成](three-model-orchestration.md) の手順で認証と Superpowers インストールを行う。既存の認証ファイルは共有側が未初期化であればそのまま取り込む。
 2. CLI はこれまで通り `claude`・`codex`・`agy` を実行する。PATH の先頭にある薄い wrapper が、実 CLI の起動前に共有プロファイルを同期し、正常終了後に更新を反映する。CLI の保存方式を変えず、認証ファイルの atomic rename にも対応する。Superpowers の設計/レビュー用 helper も同じ wrapper 経由で動く。
 3. 別のリポジトリで同じ外部ボリューム名を使い、異なるプロジェクトIDを準備して起動する。各CLIの会話はローカルに新規保存され、共有のログイン/グローバル設定を取得する。Antigravity は `agentic-session` でキーチェーンを解除する（アカウントの再ログインとは別）。
-4. グローバル設定をCLI外で変更した場合は `agentic-profile sync claude`、`agentic-profile sync codex`、または `agentic-profile sync agy` で明示的に同期できる。正常終了した logout による共有認証ファイルの削除も次回同期で各リポジトリに反映する。
+4. グローバル設定をCLI外で変更した場合は `agentic-profile sync claude`、`agentic-profile sync codex`、または `agentic-profile sync agy` で明示的に同期できる。正常終了した logout による共有認証ファイルの削除も次回同期で各リポジトリに反映する。共有側は過去に初期化した項目を記録するため、未移行のリポジトリに古い認証が残っていても、ログアウト済みの共有側へ自動復活させない。旧構成で作成したreceiptにより競合が出た場合も、明示選択が必要。
 
 ### 同時実行の制限
 
-トークンの更新競合を防ぐため、同じプロバイダーの foreground CLI は共有プロファイルにつき1つずつ。Antigravity・Claude Code・Codex のように別CLIは同時利用できる。共有キーチェーンは `agentic-session` 1つずつ（別のリポジトリへ移るときは以前のシェルを終了）。認証の再発行を避けるため、デタッチ型サーバー・バックグラウンドCLIや実バイナリの直接起動を共有モードで併用しない。Antigravity は standalone、Codex は no-daemon を使う。Claude/Antigravity の foreground Remote Control は tmux 内で利用可能。親プロセスが生きている間に同じCLIを別途起動することはできないため、例えば Claude の Remote Control が動いている間は オーケストレーターから別の Claude 設計呼び出しができない。詳しくは [起動手順](three-model-orchestration.md#remote-control-を使う) を参照。
+トークンの更新競合を防ぐため、同じプロバイダーの foreground CLI は共有プロファイルにつき1つずつ。Antigravity・Claude Code・Codex のように別CLIは同時利用できる。共有キーチェーンは `agentic-session` 1つずつ（別のリポジトリへ移るときは以前のシェルを終了）。認証の再発行を避けるため、デタッチ型サーバー・バックグラウンドCLIや実バイナリの直接起動を共有モードで併用しない。Antigravity は会話開始時に standalone、Codex は no-daemon を使う。CLIの明示的な常駐デーモン起動や対話内のバックグラウンド化（例: Claude の /bg、/detach）は共有モードの対象外。tmuxによる端末のデタッチは引き続き利用できる。Claude/Antigravity の foreground Remote Control は tmux 内で利用可能。親プロセスが生きている間に同じCLIを別途起動することはできないため、例えば Claude の Remote Control が動いている間は オーケストレーターから別の Claude 設計呼び出しができない。詳しくは [起動手順](three-model-orchestration.md#remote-control-を使う) を参照。
 
 ### Playwright のブラウザキャッシュ
 
-ブラウザ実体のみを固定ボリュームの `shared/playwright-browsers/linux-<arch>/` に共有する。旧PR構成で既に準備済みのプロジェクトは、新しい設定で再ビルドする前にホストで同じIDの `init-agentic-storage.sh` を再実行して新しい領域を作る。
+ブラウザのバージョン別実行ファイルとPlaywright自身のキャッシュ管理情報を固定ボリュームの `shared/playwright-browsers/linux-<arch>/` に共有する。旧PR構成で既に準備済みのプロジェクトは、新しい設定で再ビルドする前にホストで同じIDの `init-agentic-storage.sh` を再実行して新しい領域を作る。
 
-DevContainer の起動時に `playwright-cli install-browser chromium` で現在のCLIが必要とする改訂版を確認する。すでに利用可能なら再ダウンロードせず、新しい版が必要になった場合のみ取得する。別アーキテクチャ・別版のブラウザを使い回さず、インストール時だけ同じアーキテクチャのロックを取得する。`PLAYWRIGHT_SKIP_BROWSER_GC=1` により別コンテナが使っている旧版も保持する。不要版を削除する場合は、それを使うコンテナがないことを確認してから手動で整理する。
+開発コンテナの外で、Composeの一時サービス `playwright-cache-init` が同じCLI版の `playwright-cli install-browser chromium` を実行する。Dockerfileでは取得用・開発用が共通ステージから分岐する。既定のPlaywright CLIは検証対象と同じ0.1.27で、`.env` の `PLAYWRIGHT_CLI_VERSION` を変更し再ビルドすれば両方のステージが同じ指定版に更新される。既存ブラウザは再取得せず、新しい改訂版が必要な場合だけ取得する。アーキテクチャごとにインストールを直列化し、`PLAYWRIGHT_SKIP_BROWSER_GC=1` で別プロジェクトが使う旧版を保持する。不要版の手動削除は利用中のコンテナがないことを確認した後に行う。
 
-ブラウザのログイン Cookie、永続プロファイル、ページ履歴、テスト結果は共有キャッシュの対象外。従来どおり依存ライブラリは Docker イメージにインストールする。ブラウザ取得は従来のビルド中から firewall 設定直前の起動時へ移したため、恒久的な CDN 許可は増やさない。取得に失敗した場合は警告を表示して firewall と残りの初期化を実行する。必要なブラウザが取得できるまでは Playwright が未準備となる（他のCLIは利用可能）。ネットワークが利用できる状態で再作成して再試行する。
+取得専用コンテナは別ネットワーク、読み取り専用ルート、全capability削除で起動し、共通ブラウザキャッシュ以外のボリューム・リポジトリ・認証はマウントしない。ダウンロード中は開発コンテナがまだ起動しておらず、開発側のfirewallにCDN許可を追加したり設定を遅らせたりしない。取得に失敗した場合もComposeの任意依存設定により警告付きで開発コンテナを起動できる。ログは `docker compose -f .devcontainer/docker-compose.yml logs playwright-cache-init` で確認し、必要に応じて同じサービスを再実行する。
+
+Playwright のregistry管理用 `.links` やDashboard/Inspector UIの設定（`.settings`）も同じキャッシュに保存され得る。通常の閲覧ページのログイン Cookie、永続ブラウザプロファイル、ページ履歴、テスト結果は共有キャッシュの対象外。従来どおり動作に必要なOSライブラリは開発用 Docker イメージに入れる（同じCLIに依存するPlaywright版で install-deps）。初期化は未設定時のみ `~/.playwright/cli.config.json` に bundled Chromium を既定として設定する。既存のユーザー設定は上書きしない。
 
 ### 既存データの移行・競合
 
@@ -122,7 +124,7 @@ docker run --rm --network none \
 3. 共有 Skills を旧プロジェクトの `codex-agents/skills` から移す必要がある場合は、別途内容を確認して必要なものだけを移す。新しい `~/.agents/skills` は共有領域で覆われる。`shared/keyrings` へは選んだ1個の旧キーチェーンのみ移す（プロジェクト専用キーチェーンの場合も同じ）。異なる旧認証・キーチェーンを自動合成しない。移行先の所有者・権限が揃わない場合は初回準備コマンドが失敗するので、内容を確認してから修正する。
 4. 新構成で認証・過去の会話・設定・信頼情報を確認する。移行済みの旧ボリュームだけを、バックアップを確保した上で手動削除できる。別のリポジトリが使うものは消さない。
 
-既存 Context7 と statusline 初期化は共有設定の取り込み後に実行する。共有プロファイルが競合・使用中の場合でもコンテナ自体は開き、初期化は保留される。競合を解消または他CLIを閉じてから `init-agentic-profile.sh` を再実行する。
+Playwright のグローバルSkill、Context7 と statusline 初期化は共有設定の取り込み後に、Claude/Codex/共有Skill のロックを保持して実行する。不足しているSkillだけを `--global --skills` で追加し、statusLine は未設定の場合だけ既定を設定する。共有プロファイルが競合・使用中の場合でもコンテナ自体は開き、初期化は保留される。競合を解消または他CLIを閉じてから `init-agentic-profile.sh` を再実行する。途中で初期化に失敗した場合、変更はローカルのまま残し、次回は競合の明示解決が必要な場合がある。
 
 ## 検証
 

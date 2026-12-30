@@ -5,11 +5,17 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: devcontainer
       args:
         TZ: "${TZ:-Asia/Tokyo}"
         IMAGEARCH: ${IMAGEARCH:-arm64v8/}
+        PLAYWRIGHT_CLI_VERSION: ${PLAYWRIGHT_CLI_VERSION:-0.1.27}
         GIT_DELTA_VERSION: "0.18.2"
         ZSH_IN_DOCKER_VERSION: "1.2.0"
+    depends_on:
+      playwright-cache-init:
+        condition: service_completed_successfully
+        required: false
     cap_add:
       - NET_ADMIN
       - NET_RAW
@@ -85,6 +91,45 @@ services:
       AGENTIC_DESIGN_EFFORT: ${AGENTIC_DESIGN_EFFORT:-medium}
       AGENTIC_REVIEW_EFFORT: ${AGENTIC_REVIEW_EFFORT:-max}
       AGENTIC_GEMINI_EFFORT: ${AGENTIC_GEMINI_EFFORT:-high}
+
+  # Only the browser prefetch process can reach download endpoints before the
+  # development container starts; it receives no repo or credential mounts.
+  playwright-cache-init:
+    init: true
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: playwright-cache-preparer
+      args:
+        IMAGEARCH: ${IMAGEARCH:-arm64v8/}
+        PLAYWRIGHT_CLI_VERSION: ${PLAYWRIGHT_CLI_VERSION:-0.1.27}
+    command: /usr/local/bin/init-playwright-browser.sh
+    user: "${AGENTIC_STORAGE_UID:-1000}:${AGENTIC_STORAGE_GID:-1000}"
+    working_dir: /tmp
+    environment:
+      HOME: /home/node
+      XDG_CACHE_HOME: /tmp/agentic-cache
+      XDG_CONFIG_HOME: /tmp/agentic-config
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    restart: "no"
+    networks:
+      - playwright-download
+    volumes:
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.cache/agentic-playwright
+        volume:
+          nocopy: true
+          subpath: shared/playwright-browsers
+
+networks:
+  playwright-download:
 
 volumes:
   agentic-storage:

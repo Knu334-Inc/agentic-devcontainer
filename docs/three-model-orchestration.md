@@ -17,7 +17,7 @@
    agentic-session
    ```
 
-   以降の操作は同じ D-Bus セッション（起動された Zsh）で行う。コンテナを再作成してもボリュームは残るが、新しいセッションではキーチェーンの解除が必要。Secret Service の接続や解除に失敗したら先へ進まず、[公式トラブルシューティング](https://antigravity.google/docs/cli/troubleshooting/)を確認する。
+   以降の操作は同じ D-Bus セッション（起動された Zsh）で行う。コンテナを再作成してもボリュームは残るが、新しいセッションではキーチェーンの解除が必要。Secret Service の login/default collection が実際に解除済みであることを確認してからシェルを開始する。接続や解除に失敗したら先へ進まず、[公式トラブルシューティング](https://antigravity.google/docs/cli/troubleshooting/)を確認する。
 
 3. 各 CLI を認証する。既存の `ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY` によるプロキシ認証を使っている場合は、直接のサブスクリプションログインに必要な設定を意識して切り替える。実際の .env は自動編集しない。API キーはこの構成に必須ではない。
 
@@ -56,7 +56,7 @@ agentic-orchestrator --remote-control
 
 Claude Code 単体でも同様に tmux の中で `claude --remote-control`（既存セッション内では `/remote-control`）を実行でき、foreground の `claude remote-control` サーバーモードも利用できる。公式の claude.ai サブスクリプションログインと直接の Anthropic API 接続が必要。プロキシやAPIキーを設定している場合はRemote Control起動前に外しておく。各CLIは従来のユーザー承認・接続手順に従う。
 
-共有認証の更新競合を防ぐロックはCLIプロセス終了まで保持する。同じプロバイダーのRemote Controlと別呼び出しを同時使用することはできない。Antigravity の常駐デーモン `agy remote-control start` と共有ローカルサーバーは対象外。リモート接続を切ってCLIを正常終了した後は、必要に応じて再開する。接続そのものは各アカウントで実動作を確認する必要がある。
+共有認証の更新競合を防ぐロックはCLIプロセス終了まで保持する。同じプロバイダーのRemote Controlと別呼び出しを同時使用することはできない。Codex も別のtmux内で `codex remote-control --no-daemon` を実行して foreground の Remote Control サーバーを開始できる（通常のTUIをそのまま遠隔操作する方式ではない）。`codex remote-control start/stop/pair` は常駐デーモンの操作で `--no-daemon` と併用不可。同じ Codex が稼働中は独立レビューも起動できない。Antigravity の常駐デーモン `agy remote-control start` と共有ローカルサーバーは対象外。リモート接続を切ってCLIを正常終了した後は、必要に応じて再開する。接続そのものは各アカウントで実動作を確認する必要がある。
 
 参考: [Antigravity Remote Control](https://antigravity.google/docs/remote-control/?tab=cli)・[Claude Code Remote Control](https://code.claude.com/docs/en/remote-control)
 
@@ -90,11 +90,11 @@ agentic-role design --model "$NEW_MODEL_ID" --effort medium < /tmp/design-prompt
 agentic-role review --model "$NEW_MODEL_ID" --effort max --candidate "$CANDIDATE_ID" < /tmp/review-prompt.md
 ```
 
-担当CLIと独立レビューの条件は維持する。モデルID・推論強度の利用可能性は各CLIと契約に従う（未発表のモデルの対応を保証しない）。サポートされない指定はCLIのエラーとして扱い、別モデル・別レベルに黙ってフォールバックしない。再開時は前回記録したモデルIDを確認する。
+担当CLIと独立レビューの条件は維持する。モデルID・推論強度の利用可能性は各CLIと契約に従う（未発表のモデルの対応を保証しない）。サポートされない指定はCLIのエラーとして扱い、別モデル・別レベルに黙ってフォールバックしない。Claudeのファミリー名（例: sonnet[1m]）を選ぶと、対応する正規モデルIDの応答を確認する。特定バージョンを固定する場合は正式なモデルIDを指定する。再開時は前回記録したモデルIDを確認する。
 
 ## CLI helper
 
-`agentic-role design` と `agentic-role review --candidate <ID>` は、依頼プロンプトを標準入力で受け取り、結果の JSON を標準出力に返す。両者ともモデルと指定された推論レベルを明示し、結果JSONに `requested_effort` を記録する。既存の API/proxy 環境変数を子プロセスから除外し、Claude はサブスクリプション認証を確認、Codex は ChatGPT ログインと read-only sandbox を指定する。利用者のグローバル設定・管理ポリシーや契約上の課金設定は別途確認が必要。これは信頼できるローカルリポジトリを対象にした分担であり、同一 OS ユーザーの CLI 間の完全なセキュリティ隔離ではない。
+`agentic-role design` と `agentic-role review --candidate <ID>` は、依頼プロンプトを標準入力で受け取り、結果の JSON を標準出力に返す。両者ともモデルと指定された推論レベルを明示し、結果JSONに `requested_model` と `requested_effort` を記録する。既存の API/proxy 環境変数と Claude の推論強度を上書きする環境変数を子プロセスから除外する。推論強度は要求値であり、各契約・管理者制約による実際の上限を保証するものではない。Claude は共有ロック内でサブスクリプション認証を確認してそのまま実行し、専用の safe-mode と空の設定ソース・MCP設定、読取専用ツールで実行する。設計者の役割は system prompt に追加し、プロバイダーが出す主会話のモデルIDを確認できたときだけ `actual_model` を含む成功JSONを返す。モデルの利用不可による自動代替を無効にし、別モデルでの応答やモデル証跡の欠落は未完了とする。Codex はユーザー設定と既存の実行許可ルールを読み込まない起動オプションを使用し、プロジェクトを未信頼、hooks/plugins/apps/複数エージェントを無効にし、read-only sandbox を明示する。専用レビューは共有ロック内で file 形式の ChatGPT ログインを非破壊確認し、API認証や file 以外の認証ストア（auto・keyring を含む）なら起動せず BLOCKED とする（既存認証をログアウトしない）。専用ヘルパーはインストール済みの共有プロファイル用ラッパーを絶対パスで起動する。通常の直接 CLI 起動は従来の設定に従う。`agentic-orchestrator` は Gemini API キーを渡さず、Googleアカウントの経路を明示する（Cloudプロジェクト設定を検出したら停止）。管理者の設定が存在するローカル環境では専用設計/レビューヘルパーは起動せず、組織ポリシーに沿った別手順の確認が必要。契約上の課金設定・遠隔管理ポリシーは別途確認する。これは信頼できるローカルリポジトリを対象にした分担であり、同一 OS ユーザーの CLI 間の完全なセキュリティ隔離ではない。
 
 - review の 0 は完全な APPROVE、3 は NEEDS_FIXES、それ以外は BLOCKED/実行失敗。候補 ID や指摘と判定が矛盾すると失敗。
 - `--resume <SESSION_ID>` で同じセッションを再開する。ID を控え、別セッションを誤って再開しない。

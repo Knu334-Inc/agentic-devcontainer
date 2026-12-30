@@ -68,6 +68,35 @@ class ProfileTests(unittest.TestCase):
         for rel in (".codex/sessions", ".codex/archived_sessions", ".codex/state_5.sqlite", ".codex/session_index.jsonl"):
             self.assertFalse((self.b / rel).exists())
 
+    def test_codex_hook_trust_state_is_private_but_hook_options_shared(self):
+        rel=".codex/config.toml"
+        self.put(self.a,rel, 'model="astra"\n[hooks]\nenabled=true\n[hooks.state."/workspace/.codex/hooks.json"]\ntrusted_hash="A"\n')
+        self.put(self.b,rel, '[hooks.state."/workspace/.codex/hooks.json"]\ntrusted_hash="B"\n')
+        profile.sync_profile("codex",self.a,self.shared)
+        profile.sync_profile("codex",self.b,self.shared)
+        a=tomllib.loads((self.a/rel).read_text())
+        b=tomllib.loads((self.b/rel).read_text())
+        common=tomllib.loads((self.shared/"codex"/rel).read_text())
+        self.assertTrue(b["hooks"]["enabled"])
+        self.assertEqual(a["hooks"]["state"]["/workspace/.codex/hooks.json"]["trusted_hash"],"A")
+        self.assertEqual(b["hooks"]["state"]["/workspace/.codex/hooks.json"]["trusted_hash"],"B")
+        self.assertNotIn("state",common["hooks"])
+
+    def test_logged_out_shared_credential_not_revived_by_old_uninitialized_repo(self):
+        rel=".claude/.credentials.json"
+        self.put(self.a,rel,'{"token":"old-A"}')
+        self.put(self.b,rel,'{"token":"old-B"}')
+        profile.sync_profile("claude",self.a,self.shared)
+        (self.a/rel).unlink()
+        profile.sync_profile("claude",self.a,self.shared)
+        with self.assertRaises(profile.ProfileError):
+            profile.sync_profile("claude",self.b,self.shared)
+        self.assertFalse((self.shared/"claude"/rel).exists())
+        self.assertTrue((self.b/rel).exists())
+        profile.sync_profile("claude",self.b,self.shared,prefer="shared")
+        self.assertFalse((self.b/rel).exists())
+        self.assertFalse((self.shared/"claude"/rel).exists())
+
     def test_antigravity_settings_and_global_plugins_only(self):
         self.put(self.a, ".gemini/antigravity-cli/settings.json", '{"sharedServer":"off"}')
         self.put(self.a, ".gemini/config/plugins/superpowers/plugin.json", "{}")
@@ -169,12 +198,14 @@ class ProfileTests(unittest.TestCase):
         for name, args in (("agy", ["--server=true"]), ("agy", ["server", "start"]),
                            ("claude", ["--bg=true"]), ("agy", ["--no-server", "remote-control", "start"]),
                            ("agy", ["--remote-control", "--hub"]), ("agy", ["--model", "gemini-4-neon", "remote-control", "start"]),
-                           ("claude", ["--remote-control", "--bg"])):
+                           ("claude", ["--remote-control", "--bg"]), ("claude", ["--background", "work"]),
+                           ("codex", ["app-server", "daemon", "start"]), ("codex", ["remote-control", "pair"])):
             with self.subTest(name=name, args=args):
                 with self.assertRaises(profile.ProfileError):
                     profile.foreground_args(name, args)
         self.assertIn("--no-server", profile.foreground_args("agy", ["--model", "gemini-4-neon-xhigh"]))
         self.assertIn("--no-daemon", profile.foreground_args("codex", ["exec"]))
+        self.assertEqual(profile.foreground_args("agy", ["a normal prompt"]),["--no-server","a normal prompt"])
 
     def test_foreground_remote_control_is_allowed(self):
         for args in (["--remote-control"], ["--rc"], ["remote-control"], ["rc"]):
@@ -185,10 +216,129 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(profile.foreground_args("agy", ["--no-server", "--remote-control"]),
                          ["--no-server", "--remote-control"])
 
+    def test_scripted_codex_auth_is_checked_under_lock_and_non_destructive(self):
+        for status_text, rc, allowed in (("Logged in using ChatGPT",0,True),
+                ("API key configured - synthetic",0,False),
+                ("Not logged in",1,False), ("Logged in using access token",0,False)):
+            with self.subTest(status=status_text):
+                self.put(self.a,".codex/auth.json",'{"synthetic":"unchanged"}')
+                calls=[]
+                def child(args, **kwargs):
+                    calls.append(args)
+                    with self.assertRaises(profile.ProfileError):
+                        profile.sync_profile("codex", self.b, self.shared)
+                    if "status" in args:
+                        self.assertIn('cli_auth_credentials_store="file"',args)
+                        self.assertTrue(kwargs["capture_output"])
+                        return type("Result",(),{"returncode":rc,"stderr":status_text+"\n"})()
+                    return type("Result",(),{"returncode":0})()
+                with patch.dict(profile.os.environ,{"AGENTIC_CODEX_REVIEW":"1"}):
+                    with patch.object(profile.subprocess,"run",side_effect=child):
+                        if allowed:
+                            self.assertEqual(profile.run_profile("codex",["exec"],self.a,self.shared,Path("/fake")),0)
+                        else:
+                            with self.assertRaises(profile.ProfileError):
+                                profile.run_profile("codex",["exec"],self.a,self.shared,Path("/fake"))
+                self.assertEqual(len(calls),2 if allowed else 1)
+                self.assertEqual((self.a/".codex/auth.json").read_text(),'{"synthetic":"unchanged"}')
+
+    def test_scripted_codex_non_file_store_is_blocked(self):
+        for store in ("auto","keyring"):
+            with self.subTest(store=store):
+                self.put(self.a,".codex/config.toml",f'cli_auth_credentials_store = "{store}"\n')
+                with patch.dict(profile.os.environ,{"AGENTIC_CODEX_REVIEW":"1"}):
+                    with patch.object(profile.subprocess,"run") as run:
+                        with self.assertRaises(profile.ProfileError):
+                            profile.run_profile("codex",["exec"],self.a,self.shared,Path("/fake"))
+                        run.assert_not_called()
+
+    def test_scripted_claude_auth_status_and_design_share_lock(self):
+        for auth_method, allowed in (("claude.ai",True),("api_key",False)):
+            with self.subTest(auth_method=auth_method):
+                self.put(self.a,".claude/.credentials.json",'{"synthetic":"unchanged"}')
+                calls=[]
+                def child(args, **kwargs):
+                    calls.append(args)
+                    # A second home's auth switch would acquire this same
+                    # lock. It must be blocked during the status and design.
+                    with self.assertRaises(profile.ProfileError):
+                        profile.run_profile("claude",["auth","login"],self.b,self.shared,Path("/fake"))
+                    if "status" in args:
+                        return type("Result",(),{"returncode":0,"stdout":json.dumps({"loggedIn":True,"authMethod":auth_method})})()
+                    return type("Result",(),{"returncode":0})()
+                with patch.dict(profile.os.environ,{"AGENTIC_CLAUDE_DESIGN":"1"}):
+                    with patch.object(profile.subprocess,"run",side_effect=child):
+                        if allowed:
+                            self.assertEqual(profile.run_profile("claude",["-p"],self.a,self.shared,Path("/fake")),0)
+                        else:
+                            with self.assertRaises(profile.ProfileError):
+                                profile.run_profile("claude",["-p"],self.a,self.shared,Path("/fake"))
+                self.assertEqual(len(calls),2 if allowed else 1)
+                self.assertEqual((self.a/".claude/.credentials.json").read_text(),'{"synthetic":"unchanged"}')
+
+    def test_auth_status_partial_refresh_requires_explicit_resolution(self):
+        for provider, rel, marker in (
+                ("claude",".claude/.credentials.json","AGENTIC_CLAUDE_DESIGN"),
+                ("codex",".codex/auth.json","AGENTIC_CODEX_REVIEW")):
+            with self.subTest(provider=provider):
+                self.put(self.a,rel,'{"token":"prior"}')
+                profile.sync_profile(provider,self.a,self.shared)
+                profile.sync_profile(provider,self.b,self.shared)
+                def fail_status(args,**kwargs):
+                    self.assertIn("status",args)
+                    self.put(self.a,rel,'{"token":"partial-refresh"}')
+                    return type("Result",(),{"returncode":1,"stdout":"","stderr":""})()
+                with patch.dict(profile.os.environ,{marker:"1"}):
+                    with patch.object(profile.subprocess,"run",side_effect=fail_status):
+                        with self.assertRaises(profile.ProfileError):
+                            profile.run_profile(provider,["-p" if provider=="claude" else "exec"],self.a,self.shared,Path("/fake"))
+                self.assertTrue(profile.load_state(provider,self.a)["pending"])
+                with self.assertRaises(profile.ProfileError):
+                    profile.sync_profile(provider,self.a,self.shared)
+                profile.sync_profile(provider,self.b,self.shared)
+                self.assertEqual((self.shared/provider/rel).read_text(),'{"token":"prior"}')
+                self.assertEqual((self.b/rel).read_text(),'{"token":"prior"}')
+                self.assertEqual((self.a/rel).read_text(),'{"token":"partial-refresh"}')
+
+    def test_auth_status_successful_refresh_publishes_after_main_success(self):
+        for provider, rel, marker in (
+                ("claude",".claude/.credentials.json","AGENTIC_CLAUDE_DESIGN"),
+                ("codex",".codex/auth.json","AGENTIC_CODEX_REVIEW")):
+            with self.subTest(provider=provider):
+                self.put(self.a,rel,'{"token":"prior"}')
+                profile.sync_profile(provider,self.a,self.shared)
+                calls=[]
+                def child(args,**kwargs):
+                    calls.append(args)
+                    self.assertTrue(profile.load_state(provider,self.a)["pending"])
+                    self.assertEqual((self.shared/provider/rel).read_text(),'{"token":"prior"}')
+                    if "status" in args:
+                        self.put(self.a,rel,'{"token":"refreshed"}')
+                    return type("Result",(),{"returncode":0,"stdout":'{"loggedIn":true,"authMethod":"claude.ai"}',
+                                             "stderr":"Logged in using ChatGPT\n"})()
+                with patch.dict(profile.os.environ,{marker:"1"}):
+                    with patch.object(profile.subprocess,"run",side_effect=child):
+                        self.assertEqual(profile.run_profile(provider,["-p" if provider=="claude" else "exec"],self.a,self.shared,Path("/fake")),0)
+                self.assertEqual(len(calls),2)
+                profile.sync_profile(provider,self.b,self.shared)
+                self.assertEqual((self.b/rel).read_text(),'{"token":"refreshed"}')
+                self.assertFalse(profile.load_state(provider,self.a)["pending"])
+
+    def test_orchestrator_blocks_cloud_project_after_sync(self):
+        self.put(self.a,profile.AGY_CONFIG,'{"gcp":{"project":"synthetic","location":"global"}}')
+        profile.sync_profile("agy",self.a,self.shared)
+        with patch.dict(profile.os.environ,{"AGENTIC_ORCHESTRATOR_MODE":"1"}):
+            with patch.object(profile.subprocess,"run") as run:
+                with self.assertRaises(profile.ProfileError):
+                    profile.run_profile("agy",["--remote-control"],self.b,self.shared,Path("/fake/agy"))
+                run.assert_not_called()
+
     def test_prompt_words_do_not_become_daemon_commands(self):
         self.assertEqual(profile.foreground_args("agy", ["-p", "remote-control"]),
                          ["--no-server", "-p", "remote-control"])
         self.assertEqual(profile.foreground_args("claude", ["-p", "agents"]), ["-p", "agents"])
+        for flag in ("--prompt", "-i", "--prompt-interactive"):
+            self.assertEqual(profile.foreground_args("agy",[flag,"server"]),["--no-server",flag,"server"])
 
     def test_remote_control_retains_provider_lock_and_sync(self):
         self.put(self.a, ".claude/.credentials.json", '{"token":"old"}')
@@ -204,6 +354,25 @@ class ProfileTests(unittest.TestCase):
                                                 self.shared, Path("/fake/claude")), 0)
         profile.sync_profile("claude", self.b, self.shared)
         self.assertEqual((self.b/".claude/.credentials.json").read_text(), '{"token":"new"}')
+
+    def test_initialize_imports_before_local_defaults_and_serializes(self):
+        self.put(self.a,".claude/skills/other/SKILL.md","already shared")
+        profile.sync_profile("claude",self.a,self.shared)
+        calls=[]
+        def init_child(args, **kwargs):
+            calls.append(args)
+            self.assertEqual((self.b/".claude/skills/other/SKILL.md").read_text(),"already shared")
+            for provider in ("claude","codex","skills"):
+                with self.assertRaises(profile.ProfileError):
+                    with profile.profile_lock(provider,self.shared):
+                        pass
+            self.put(self.b,".claude/skills/playwright-cli/SKILL.md","new")
+            return type("Result",(),{"returncode":0})()
+        with patch.object(profile.subprocess,"run",side_effect=init_child):
+            profile.initialize_profiles(self.b,self.shared,commands=["/fake/init"])
+        self.assertEqual(len(calls),1)
+        self.assertEqual((self.shared/"claude/.claude/skills/other/SKILL.md").read_text(),"already shared")
+        self.assertEqual((self.shared/"claude/.claude/skills/playwright-cli/SKILL.md").read_text(),"new")
 
     def test_same_provider_lock_only(self):
         with profile.profile_lock("claude", self.shared):

@@ -97,11 +97,11 @@ if a[0] == "run":
             self.assertEqual(len(log.read_text().splitlines()), len(calls))
 
     def test_compose_mounts_only_one_external_volume_with_subpaths(self):
-        s = (ROOT/"docker-compose.yml").read_text()
+        s = (ROOT/"docker-compose.yml").read_text().split("\n  playwright-cache-init:\n")[0]
         self.assertEqual(s.count("source: agentic-storage\n"), 9)
         self.assertEqual(s.count("subpath: shared/"), 4)
         self.assertEqual(s.count("subpath: projects/"), 5)
-        self.assertIn("external: true", s)
+        self.assertIn("external: true", (ROOT/"docker-compose.yml").read_text())
         self.assertEqual(s.count("nocopy: true"), 9)
         for old in ("claude-code-config:", "codex-config:", "antigravity-config:", "codex-agents:", "claude-code-bashhistory:"):
             self.assertNotIn(old, s)
@@ -111,9 +111,9 @@ class NeonTests(unittest.TestCase):
     def launch(self, effort=None, args=(), model=None):
         with tempfile.TemporaryDirectory() as d:
             fake = Path(d)/"agy"
-            fake.write_text('#!/usr/bin/env python3\nimport sys,json\nprint(json.dumps(sys.argv[1:]))\n')
+            fake.write_text('#!/usr/bin/env python3\nimport sys,json,os\nif "GEMINI_API_KEY" in os.environ: sys.exit(19)\nprint(json.dumps(sys.argv[1:]))\n')
             fake.chmod(0o755)
-            env = dict(os.environ, PATH=d+os.pathsep+os.environ["PATH"])
+            env = dict(os.environ, PATH=d+os.pathsep+os.environ["PATH"], GEMINI_API_KEY="synthetic-key")
             env.pop("AGENTIC_GEMINI_EFFORT", None)
             env.pop("AGENTIC_GEMINI_MODEL", None)
             if model is not None:
@@ -161,6 +161,15 @@ class NeonTests(unittest.TestCase):
         r=self.launch(effort="max",model="future-gemini")
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertIn("max",json.loads(r.stdout))
+
+    def test_orchestrator_uses_account_route_and_disallows_settings_override(self):
+        r=self.launch()
+        self.assertEqual(r.returncode,0,r.stderr)
+        args=json.loads(r.stdout)
+        self.assertEqual(json.loads(args[args.index("--settings")+1])["modelProvider"],"")
+        r=self.launch(args=("--settings",'{"modelProvider":"gemini"}'))
+        self.assertNotEqual(r.returncode,0)
+        self.assertEqual(r.stdout,"")
 
     def test_invalid_effort_blocks(self):
         r = self.launch("invalid")

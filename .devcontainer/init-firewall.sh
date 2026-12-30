@@ -5,6 +5,23 @@ IFS=$'\n\t'       # Stricter word splitting
 # 1. Extract Docker DNS info BEFORE any flushing
 DOCKER_DNS_RULES=$(iptables-save -t nat | grep "127\.0\.0\.11" || true)
 
+# Close the default policies before flushing. If preparation or validation
+# fails, remove the partial allow rules and leave the IPv4 firewall closed.
+fail_closed() {
+    rc=$?
+    if (( rc != 0 )); then
+        echo "ERROR: Firewall initialization failed; closing IPv4 traffic." >&2
+        iptables -P INPUT DROP || true
+        iptables -P FORWARD DROP || true
+        iptables -P OUTPUT DROP || true
+        iptables -F || true
+    fi
+}
+trap fail_closed EXIT
+iptables -P INPUT DROP
+iptables -P FORWARD DROP
+iptables -P OUTPUT DROP
+
 # Flush existing rules and delete existing ipsets
 iptables -F
 iptables -X
@@ -40,9 +57,24 @@ iptables -A OUTPUT -o lo -j ACCEPT
 # Create ipset with CIDR support
 ipset create allowed-domains hash:net
 
+# Bootstrap only the two metadata HTTPS endpoints. Do not allow arbitrary
+# outbound traffic during DNS/range preparation. Remove these temporary
+# rules before installing the final allowlist.
+bootstrap_ips=()
+for host in api.github.com www.gstatic.com; do
+    ips=$(dig +noall +answer A "$host" | awk '$4 == "A" {print $5}' | sort -u)
+    [[ -n "$ips" ]] || { echo "ERROR: Failed to resolve $host" >&2; exit 1; }
+    while read -r ip; do
+        [[ "$ip" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || exit 1
+        iptables -A OUTPUT -p tcp --dport 443 -d "$ip" -j ACCEPT
+        iptables -A INPUT -p tcp --sport 443 -s "$ip" -m state --state ESTABLISHED -j ACCEPT
+        bootstrap_ips+=("$ip")
+    done <<< "$ips"
+done
+
 # Fetch GitHub meta information and aggregate + add their IP ranges
 echo "Fetching GitHub IP ranges..."
-gh_ranges=$(curl -s https://api.github.com/meta)
+gh_ranges=$(curl -4 --fail --silent --show-error --connect-timeout 10 --max-time 60 https://api.github.com/meta)
 if [ -z "$gh_ranges" ]; then
     echo "ERROR: Failed to fetch GitHub IP ranges"
     exit 1
@@ -54,6 +86,8 @@ if ! echo "$gh_ranges" | jq -e '.web and .api and .git' >/dev/null; then
 fi
 
 echo "Processing GitHub IPs..."
+github_cidrs=$(echo "$gh_ranges" | jq -er '(.web + .api + .git)[]' | aggregate -q)
+[[ -n "$github_cidrs" ]] || exit 1
 while read -r cidr; do
     if [[ ! "$cidr" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}/[0-9]{1,2}$ ]]; then
         echo "ERROR: Invalid CIDR range from GitHub meta: $cidr"
@@ -61,11 +95,11 @@ while read -r cidr; do
     fi
     echo "Adding GitHub range $cidr"
     ipset add allowed-domains "$cidr"
-done < <(echo "$gh_ranges" | jq -r '(.web + .api + .git)[]' | aggregate -q)
+done <<< "$github_cidrs"
 
 # Fetch Google IP ranges and add all IPv4 CIDRs
 echo "Fetching Google IP ranges..."
-google_ranges=$(curl -s https://www.gstatic.com/ipranges/goog.json)
+google_ranges=$(curl -4 --fail --silent --show-error --connect-timeout 10 --max-time 60 https://www.gstatic.com/ipranges/goog.json)
 if [ -z "$google_ranges" ]; then
     echo "ERROR: Failed to fetch Google IP ranges"
     exit 1
@@ -77,6 +111,8 @@ if ! echo "$google_ranges" | jq -e '.prefixes' >/dev/null; then
 fi
 
 echo "Processing Google IPs..."
+google_cidrs=$(echo "$google_ranges" | jq -er '.prefixes[] | select(.ipv4Prefix != null) | .ipv4Prefix')
+[[ -n "$google_cidrs" ]] || exit 1
 while read -r cidr; do
     if [[ ! "$cidr" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}/[0-9]{1,2}$ ]]; then
         echo "ERROR: Invalid CIDR range from Google: $cidr"
@@ -84,7 +120,13 @@ while read -r cidr; do
     fi
     echo "Adding Google range $cidr"
     ipset add allowed-domains "$cidr"
-done < <(echo "$google_ranges" | jq -r '.prefixes[] | select(.ipv4Prefix != null) | .ipv4Prefix')
+done <<< "$google_cidrs"
+
+# The metadata bootstrap is temporary; the final ranges remain unchanged.
+for ip in "${bootstrap_ips[@]}"; do
+    iptables -D OUTPUT -p tcp --dport 443 -d "$ip" -j ACCEPT
+    iptables -D INPUT -p tcp --sport 443 -s "$ip" -m state --state ESTABLISHED -j ACCEPT
+done
 
 # Resolve and add other allowed domains
 for domain in \

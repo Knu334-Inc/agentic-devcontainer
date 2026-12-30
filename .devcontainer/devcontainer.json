@@ -21,6 +21,6 @@
       }
     }
   },
-  "postStartCommand": "/usr/local/bin/init-git.sh && /usr/local/bin/init-playwright-cli.sh && { /usr/local/bin/init-playwright-browser.sh || echo 'Playwright browser setup failed; firewall setup will still run.' >&2; } && sudo /usr/local/bin/init-firewall.sh && /usr/local/bin/init-agentic-profile.sh",
+  "postStartCommand": "sudo /usr/local/bin/init-firewall.sh && /usr/local/bin/init-git.sh && /usr/local/bin/init-agentic-profile.sh",
   "waitFor": "postStartCommand"
 }

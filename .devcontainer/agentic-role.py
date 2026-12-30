@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -11,6 +12,7 @@ import tempfile
 DEFAULT_DESIGN_MODEL = "claude-opus-5-6"
 DEFAULT_REVIEW_MODEL = "gpt-6.3-astra"
 EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
+WRAPPER_DIR = Path("/opt/agentic/bin")
 
 # The helpers use the CLI's own subscription login, not an API key or gateway
 # inherited from the devcontainer. Interactive claude/codex remain unchanged.
@@ -18,9 +20,13 @@ PROVIDER_ENV = {
     "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
     "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_ANTHROPIC_API", "ANTHROPIC_CUSTOM_HEADERS",
+    "ANTHROPIC_VERTEX_PROJECT_ID", "ANTHROPIC_FOUNDRY_API_KEY",
     "OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN",
+    "CHATGPT_BASE_URL", "CODEX_BASE_URL",
     "OPENAI_IDENTITY_TOKEN_FILE", "OPENAI_IDENTITY_FEDERATION_CONFIG",
-    "GH_TOKEN", "GITHUB_TOKEN",
+    "GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_EFFORT_LEVEL",
+    "AGENTIC_CODEX_REVIEW", "AGENTIC_CLAUDE_DESIGN",
 }
 
 DESIGN_INSTRUCTION = (
@@ -95,30 +101,84 @@ def invoke(args, env, prompt=None, quiet=False):
                           stderr=subprocess.PIPE if quiet else None, check=False)
 
 
+def refuse_local_managed_config(role, root=Path("/etc")):
+    # These helpers do not override administrator-provided network/tool policy.
+    # If a non-default local managed stack exists, ask the caller to use an
+    # explicitly reviewed workflow rather than risk a hidden gateway or hook.
+    if role == "design":
+        files = ("claude-code/managed-settings.json", "claude-code/managed-mcp.json")
+        directories = ("claude-code/managed-settings.d",)
+    else:
+        files = ("codex/config.toml", "codex/managed_config.toml", "codex/requirements.toml")
+        directories = ("codex/requirements.d",)
+    if (any((root/p).exists() or (root/p).is_symlink() for p in files)
+            or any((root/p).is_symlink() or ((root/p).is_dir() and any((root/p).iterdir()))
+                   for p in directories)):
+        raise Blocked("Local managed CLI configuration needs separate review; scripted role not started.")
+
+
+def model_matches(requested, actual):
+    if not nonempty(actual):
+        return False
+    expected = requested.removesuffix("[1m]")
+    actual = actual.removesuffix("[1m]")
+    if actual == expected:
+        return True
+    if expected in {"opus", "sonnet", "haiku", "fable"}:
+        return actual.startswith("claude-" + expected + "-")
+    # An unversioned public model ID may resolve to a dated snapshot of
+    # the same model; never accept a different model-family/version.
+    return re.fullmatch(re.escape(expected) + r"-[0-9]{8}", actual) is not None
+
+
+def claude_design_result(stdout, requested, resume):
+    events = [strict_json(line) for line in stdout.splitlines() if line.strip()]
+    if not events or not all(isinstance(e, dict) for e in events):
+        raise Blocked("Invalid Claude event stream.")
+    starts = [e for e in events if e.get("type") == "system" and e.get("subtype") == "init"]
+    if len(starts) != 1 or not model_matches(requested, starts[0].get("model")):
+        raise Blocked("Claude initial model could not be verified.")
+    # Main assistant events, unlike cumulative modelUsage, distinguish
+    # auxiliary model calls and expose actual model IDs.
+    primary = [e.get("message") for e in events if e.get("type") == "assistant"
+               and e.get("parent_tool_use_id") is None]
+    if (not primary or not all(isinstance(m, dict) and model_matches(requested, m.get("model"))
+                                for m in primary)
+            or any(m.get("model") != primary[0].get("model") for m in primary)):
+        raise Blocked("Claude actual design model was unavailable, substituted or unverified.")
+    results = [e for e in events if e.get("type") == "result"]
+    if len(results) != 1 or events[-1] is not results[0]:
+        raise Blocked("Claude did not return a single complete result.")
+    data = results[0]
+    if (data.get("subtype") != "success" or data.get("is_error") is not False
+            or not nonempty(data.get("session_id")) or not nonempty(data.get("result"))
+            or starts[0].get("session_id") != data["session_id"]
+            or (resume and data["session_id"] != resume)):
+        raise Blocked("Claude did not return a complete design result.")
+    return data, primary[0]["model"]
+
+
 def design(prompt, resume, env, effort, model):
-    auth = invoke(["claude", "auth", "status"], env, quiet=True)
-    try:
-        status = strict_json(auth.stdout)
-    except ValueError:
-        raise Blocked("Claude authentication status unavailable; run claude auth login.") from None
-    if auth.returncode != 0 or not isinstance(status, dict) or status.get("loggedIn") is not True or status.get("authMethod") != "claude.ai":
-        raise Blocked("Claude subscription login required; run claude auth login without API/proxy settings.")
-    args = ["claude", "-p", "--model", model, "--effort", effort,
-            "--output-format", "json", "--permission-mode", "plan",
+    # These options restrict scripted design only. Do not change the user's
+    # interactive settings or bypass managed organization restrictions.
+    env = {**env, "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK": "1",
+           "CLAUDE_CODE_SAFE_MODE": "1"}
+    settings = json.dumps({"disableAllHooks": True, "fallbackModel": [], "switchModelsOnFlag": False})
+    args = [str(WRAPPER_DIR / "claude"), "-p", "--safe-mode", "--setting-sources", "", "--settings", settings,
+            "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+            "--model", model, "--effort", effort,
+            "--output-format", "stream-json", "--verbose", "--permission-mode", "plan",
+            "--disable-slash-commands", "--append-system-prompt", DESIGN_INSTRUCTION,
+            "--system-prompt-snapshot", "off",
             "--tools", "Read,Grep,Glob", "--disallowedTools", "mcp__*"]
     if resume:
         args += ["--resume", resume]
-    result = invoke(args + [DESIGN_INSTRUCTION], env, prompt)
+    result = invoke(args, {**env, "AGENTIC_CLAUDE_DESIGN": "1"}, prompt)
     if result.returncode != 0:
         raise Blocked("Claude did not complete successfully.")
-    data = strict_json(result.stdout)
-    if (not isinstance(data, dict) or data.get("type") != "result"
-            or data.get("subtype") != "success" or data.get("is_error") is not False
-            or not nonempty(data.get("session_id")) or not nonempty(data.get("result"))
-            or (resume and data["session_id"] != resume)):
-        raise Blocked("Claude did not return a complete design result.")
-    record({"session_id": data["session_id"], "requested_model": model, "requested_effort": effort,
-            "result": data["result"]})
+    data, actual = claude_design_result(result.stdout, model, resume)
+    record({"session_id": data["session_id"], "requested_model": model,
+            "actual_model": actual, "requested_effort": effort, "result": data["result"]})
     return 0
 
 
@@ -132,17 +192,28 @@ def valid_findings(findings):
 
 
 def review(prompt, resume, candidate, env, effort, model):
-    args = ["codex", "--no-daemon", "exec", "-m", model, "-s", "read-only",
+    # User configuration does not load, so the configured gateway, MCP and
+    # path-based trust cannot silently become part of the review context.
+    # Mark both the workspace root and cwd untrusted; do not use --trust.
+    cwd = str(Path.cwd().resolve())
+    trust_paths = sorted({"/workspace", cwd})
+    args = [str(WRAPPER_DIR / "codex"), "--no-daemon", "exec", "--ignore-user-config", "--ignore-rules", "-m", model,
+            "-s", "read-only",
+            "-c", "features.hooks=false", "-c", "features.plugins=false",
+            "-c", "features.apps=false", "-c", "mcp_servers={}", "-c", "features.multi_agent=false",
+            "-c", "features.multi_agent_v2=false", "-c", "agents.enabled=false",
             "-c", 'model_reasoning_effort="' + effort + '"', "-c", 'approval_policy="never"',
-            "-c", 'model_provider="openai"', "-c", 'forced_login_method="chatgpt"',
+            "-c", 'model_provider="openai"', "-c", 'cli_auth_credentials_store="file"',
             "--json"]
+    for path in trust_paths:
+        args += ["-c", f'projects.{json.dumps(path)}.trust_level="untrusted"']
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".json") as schema:
         json.dump(review_schema(), schema)
         schema.flush()
         args += ["--output-schema", schema.name]
         if resume:
             args += ["resume", resume]
-        result = invoke(args + ["-"], env,
+        result = invoke(args + ["-"], {**env, "AGENTIC_CODEX_REVIEW": "1"},
                         REVIEW_INSTRUCTION + "\nCandidate: " + candidate + "\n\n" + prompt)
     events = [strict_json(line) for line in result.stdout.splitlines() if line.strip()]
     if not all(isinstance(e, dict) for e in events):
@@ -188,7 +259,7 @@ def main():
     model = args.model if args.model is not None else os.environ.get(model_setting, model_default)
     # Accept new model identifiers without an application-maintained catalog.
     # The selected provider CLI validates actual availability.
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", model):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*(?:\[1m\])?", model):
         parser.error(f"invalid {model_setting} model ID")
     setting = "AGENTIC_DESIGN_EFFORT" if args.role == "design" else "AGENTIC_REVIEW_EFFORT"
     default = "medium" if args.role == "design" else "max"
@@ -206,6 +277,7 @@ def main():
         parser.error("provide the task prompt on stdin")
     child_env = {key: value for key, value in os.environ.items() if key not in PROVIDER_ENV}
     try:
+        refuse_local_managed_config(args.role)
         if args.role == "design":
             return design(prompt, args.resume, child_env, effort, model)
         return review(prompt, args.resume, args.candidate, child_env, effort, model)

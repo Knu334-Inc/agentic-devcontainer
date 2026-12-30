@@ -7,7 +7,7 @@ Claude Code・Codex CLI 両方から Context7 を利用可能。
 
 Antigravity から Superpowers を使い、既定では Gemini 4 Neon / high で進行、Claude Opus 5.6 / medium で設計、GPT-6.3 Astra / max で独立レビューするオプション構成も利用可能。担当モデルと推論強度は .env や個別起動の引数で変えられる。初回認証と使い方は [3 モデル構成](docs/three-model-orchestration.md) を参照。
 
-認証とグローバル設定は同じDockerホストの信頼できるリポジトリ間で共有し、会話・セッション・信頼設定はプロジェクトごとに保持する。全リポジトリで固定ボリューム1個を使い、Playwright のブラウザ本体も共有キャッシュに保持する。各リポジトリの初回のみ [外部ボリュームと専用領域の準備手順](docs/shared-agent-profile.md) を実行する。
+認証とグローバル設定は同じDockerホストの信頼できるリポジトリ間で共有し、会話・セッション・信頼設定はプロジェクトごとに保持する。全リポジトリで固定ボリューム1個を使い、Playwright のブラウザ本体とPlaywright自身のキャッシュ管理情報も共有キャッシュに保持する。各リポジトリの初回のみ [外部ボリュームと専用領域の準備手順](docs/shared-agent-profile.md) を実行する。
 
 ## 前提要件
 
@@ -18,7 +18,7 @@ Antigravity から Superpowers を使い、既定では Gemini 4 Neon / high で
 
 - **CLAUDE.md** — プロジェクト概要を記載する必要あり。`AGENTS.md` はこのファイルへのシンボリックリンクのため、Codex CLI も同じ内容を参照する。
 - **.devcontainer/.env.sample** — .envにコピーの上、`GH_TOKEN`・`GIT_USER_EMAIL`・`GIT_USER_NAME` と一意の `AGENTIC_PROJECT_ID` を設定する必要あり（`CONTEXT7_API_KEY` はContext7を利用する場合、`ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY` はClaudeのプロキシ/APIを明示的に利用する場合のみ設定。サブスクリプションによるCLI認証にAPIキーは不要）。
-- **.devcontainer/init-firewall.sh** — Claude Codeのアクセス制限のため指定ドメイン以外へのアクセスを拒否している。  
+- **.devcontainer/init-firewall.sh** — Claude Codeのアクセス制限のため指定ドメイン以外へのアクセスを拒否している。起動時は Git 初期化より先に IPv4 firewall を設定し、初期化中はメタデータ取得用HTTPSだけを一時許可する（従来のDNS・SSH・localhost許可も維持）。設定失敗時はIPv4のルールを閉じ、エラーを返す。Dockerの起動直後からのホストレベル隔離やIPv6を保証するものではない。
 許可ドメインを追加する場合は`# Resolve and add other allowed domains`セクションにドメイン追加する。  
 デフォルトでは`Github` `Google` `Anthropic API` `VSCode関連` `NPMレジストリ` `Context7` `OpenAI API`を許可。Claude の認証・更新用ドメインも既存の Anthropic API と Google IP 範囲で許可されることを確認した（IPv4の現時点のDNS照合。将来IPが変わる場合は必要に応じて再確認）。
 - **.devcontainer/devcontainer.json** — DevContainer内で使用したいVS Code拡張機能がある場合は`customizations.vscode.extensions`に拡張機能の識別子を追加する。
