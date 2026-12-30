@@ -20,20 +20,26 @@ Docker ホストごと（信頼境界ごと）に固定名の外部ボリュー�
 
 ### 新規リポジトリの初回準備
 
-Docker Engine と Compose は volume subpath をサポートする版が必要（Compose v5.8.1 の設定解釈を検証済み。[Compose 仕様](https://docs.docker.com/reference/compose-file/services/#volumes)）。開くリポジトリのルートで次を実行する。例の `redpower` はリポジトリごとの一意なIDに置き換える。
+Docker Engine と Compose は volume subpath をサポートする版が必要（Compose v5.8.1 の設定解釈を検証済み。[Compose 仕様](https://docs.docker.com/reference/compose-file/services/#volumes)）。開くリポジトリのルートで次を実行する。引数なしならリポジトリのフォルダ名を小文字にしたIDを使う（例: RedPower → redpower）。既存の .env に有効なIDがあれば保存済み履歴を保持するため優先する。フォルダ名がIDに使えないか、異なるリポジトリで小文字化した名前が同じ場合は、引数で別の一意なIDを指定する。
 
 ```bash
-bash .devcontainer/init-agentic-storage.sh redpower
+bash .devcontainer/init-agentic-storage.sh
+# IDを明示する場合
+# bash .devcontainer/init-agentic-storage.sh redpower
 ```
 
 このコマンドは共通ボリュームを作成し、対象リポジトリのサブディレクトリと必要な共通領域を準備する。同じコマンドを再実行してもデータは上書きしない。作成時の UID/GID は node の標準値 1000:1000。Linux で DevContainer の node UID/GID を変更する場合は `AGENTIC_STORAGE_UID` と `AGENTIC_STORAGE_GID` を実際の値に合わせる。同じ共有ボリュームでは同じ UID/GID を使う。ホスト初期準備の環境変数に加え、`.env` の `AGENTIC_STORAGE_UID` / `AGENTIC_STORAGE_GID` も同じ値にする（ブラウザ取得用コンテナの実行ユーザーにも使用）。既存領域の所有者やモードが異なる場合は自動変更せず失敗する。
 
-出力された2行を既存の `.devcontainer/.env` に設定する（自動上書きしない）。
+初期化成功後に、storageの設定を `.devcontainer/.env` へ自動反映する。ファイルが無い場合は .env.sample をもとに作成し、既存の認証・コメント・その他の設定は維持する。UID/GIDも実際に準備した値を記録する。既存の非空のID・ボリューム・UID/GIDと引数や環境変数が衝突したら、別の保存領域へ切り替えないよう失敗する。初期化済みでもディレクトリと所有者・モードは毎回検査し、不足分だけ作る。重複・非リテラルなstorage設定、同一行の複数代入など曖昧な構文、シンボリックリンクの.envは拒否し、既存ファイルの同時編集を検出した場合も上書きしない。
 
 ```dotenv
 AGENTIC_STORAGE_VOLUME=agentic-devcontainer-state
 AGENTIC_PROJECT_ID=redpower
+AGENTIC_STORAGE_UID=1000
+AGENTIC_STORAGE_GID=1000
 ```
+
+`.env.agentic-storage.lock` が残った場合は初期化が実行中でないことを確認してからロックディレクトリだけを削除し、再実行する。途中の一時領域はGitから除外される。
 
 別のリポジトリでは異なるID（小文字英数字、ハイフン、アンダースコア）を指定する。クローン先や Compose プロジェクト名が変わっても、同じ履歴を使うならIDを変えない。新しいリポジトリに以前のIDを流用しない。異なるIDを使えば、同じDockerホストで新規に作られる名前付きボリュームは増えない。
 

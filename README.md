@@ -47,7 +47,7 @@ rm -rf ClaudeCodeDevContainer.git
 ```bash
 git clone <新規リポジトリのGithubリンク>
 ```
-7. 新しいリポジトリで `.env` を設定し、ホストで `bash .devcontainer/init-agentic-storage.sh <project-id>` を実行してから VS Codeで開く。
+7. 新しいリポジトリで `.env` を設定し、ホストで `bash .devcontainer/init-agentic-storage.sh` を実行してから VS Codeで開く。既定IDはフォルダ名の小文字、必要なら引数で一意のIDを指定。成功後にstorage設定が .env に自動反映される。
 8. コンテナーで現在のフォルダを開く を実行する。
 9. ターミナルを開くと Claude Code・Codex CLI・Antigravity CLI が使用可能となる。各CLIの認証は利用者が行う。
 

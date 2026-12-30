@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import tempfile
 import unittest
 
@@ -83,18 +84,126 @@ if a[0] == "run":
                        AGENTIC_STORAGE_UID=str(os.getuid()), AGENTIC_STORAGE_GID=str(os.getgid()),
                        AGENTIC_STORAGE_VOLUME="fixed-state")
             for project in ("first", "second"):
-                r = subprocess.run(["sh", str(INIT), project], env=env, text=True, capture_output=True)
+                folder=base/project/".devcontainer"
+                folder.mkdir(parents=True)
+                for filename in (INIT.name,PREPARE.name,".env.sample","agentic-storage-env.awk"):
+                    if (ROOT/filename).exists():
+                        shutil.copy2(ROOT/filename,folder/filename)
+                r = subprocess.run(["sh", str(folder/INIT.name), project], env=env, text=True, capture_output=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertIn("AGENTIC_PROJECT_ID="+project, r.stdout)
+                self.assertIn("AGENTIC_PROJECT_ID="+project+"\n",(folder/".env").read_text())
             calls = [json.loads(line) for line in log.read_text().splitlines()]
             self.assertEqual([x for x in calls if x[0]=="volume"],
                              [["volume","create","fixed-state"]]*2)
             self.assertTrue(all("type=volume,src=fixed-state,dst=/state,volume-nocopy" in x
                                 for x in calls if x[0]=="run"))
             self.assertEqual({x.name for x in (volume/"projects").iterdir()}, {"first","second"})
-            result = subprocess.run(["sh", str(INIT), "../escape"], env=env, text=True, capture_output=True)
+            result = subprocess.run(["sh", str(folder/INIT.name), "../escape"], env=env, text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(len(log.read_text().splitlines()), len(calls))
+
+    def test_default_folder_and_idempotent_env_update(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=Path(d); folder=base/"RedPower"/".devcontainer";folder.mkdir(parents=True)
+            for name in (INIT.name,PREPARE.name,".env.sample","agentic-storage-env.awk"):
+                shutil.copy2(ROOT/name,folder/name)
+            fake=base/"docker"; fake.write_text("""#!/bin/sh
+printf '%s\\n' "$*" >> "$FAKE_LOG"
+exit "${FAIL_DOCKER:-0}"
+""");fake.chmod(0o755)
+            log=base/"calls"; file=folder/".env"
+            original="# comment\nGH_TOKEN=synthetic\nMULTI='first\nAGENTIC_PROJECT_ID=not-an-assignment\nlast'\nAGENTIC_STORAGE_VOLUME=custom-state\nAGENTIC_PROJECT_ID='' # preserve\nANOTHER=\"a=b\"\nAGENTIC_STORAGE_UID=1000\nAGENTIC_STORAGE_GID=1000\n"
+            file.write_text(original)
+            env=dict(os.environ,PATH=str(base)+os.pathsep+os.environ["PATH"],FAKE_LOG=str(log))
+            for key in ("AGENTIC_PROJECT_ID","AGENTIC_STORAGE_VOLUME","AGENTIC_STORAGE_UID","AGENTIC_STORAGE_GID","FAIL_DOCKER"):
+                env.pop(key,None)
+            def run(args=(),extra=None):
+                return subprocess.run(["sh",str(folder/INIT.name),*args],env={**env,**(extra or {})},cwd=base,text=True,capture_output=True)
+            r=run()
+            self.assertEqual(r.returncode,0,r.stderr)
+            self.assertEqual(file.read_text(),original.replace("AGENTIC_PROJECT_ID='' # preserve","AGENTIC_PROJECT_ID=redpower # preserve"))
+            self.assertNotIn("synthetic",r.stdout+r.stderr)
+            self.assertIn("volume create custom-state",log.read_text())
+            snapshot=file.read_bytes();n=len(log.read_text().splitlines())
+            r=run()
+            self.assertEqual(r.returncode,0,r.stderr)
+            self.assertEqual(file.read_bytes(),snapshot)
+            self.assertEqual(len(log.read_text().splitlines()),n+2) # storage is validated again
+            n=len(log.read_text().splitlines())
+            for args,extra in ((["different"],{}),([],{"AGENTIC_STORAGE_VOLUME":"other"})):
+                r=run(args,extra)
+                self.assertNotEqual(r.returncode,0)
+                self.assertEqual(file.read_bytes(),snapshot)
+                self.assertEqual(len(log.read_text().splitlines()),n)
+            file.write_text("GH_TOKEN=synthetic\nAGENTIC_PROJECT_ID=old\n")
+            r=run()
+            self.assertEqual(r.returncode,0,r.stderr)
+            self.assertIn("AGENTIC_PROJECT_ID=old",file.read_text())
+            n=len(log.read_text().splitlines())
+            file.write_text("AGENTIC_PROJECT_ID=one\nAGENTIC_PROJECT_ID=two\n")
+            self.assertNotEqual(run().returncode,0)
+            self.assertEqual(len(log.read_text().splitlines()),n)
+            file.write_text("AGENTIC_PROJECT_ID=redpower\n")
+            lock=folder/".env.agentic-storage.lock";lock.mkdir()
+            self.assertNotEqual(run().returncode,0)
+            self.assertEqual(len(log.read_text().splitlines()),n)
+            lock.rmdir()
+            self.assertIn(".env.agentic-storage.*",(ROOT/".dockerignore").read_text())
+            file.unlink()
+            r=run(extra={"FAIL_DOCKER":"1"})
+            self.assertNotEqual(r.returncode,0)
+            self.assertFalse(file.exists())
+            protected=base/"protected";protected.write_text("GH_TOKEN=secret")
+            file.symlink_to(protected)
+            n=len(log.read_text().splitlines())
+            self.assertNotEqual(run().returncode,0)
+            self.assertEqual(protected.read_text(),"GH_TOKEN=secret")
+            self.assertEqual(len(log.read_text().splitlines()),n)
+
+
+    def test_env_parser_compose_boundaries(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=Path(d); folder=base/"RedPower"/".devcontainer";folder.mkdir(parents=True)
+            for name in (INIT.name,PREPARE.name,".env.sample","agentic-storage-env.awk"):
+                shutil.copy2(ROOT/name,folder/name)
+            fake=base/"docker";fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FAKE_LOG\"\n")
+            fake.chmod(0o755)
+            env=dict(os.environ,PATH=str(base)+os.pathsep+os.environ["PATH"],FAKE_LOG=str(base/"calls"))
+            for key in ("AGENTIC_PROJECT_ID","AGENTIC_STORAGE_VOLUME","AGENTIC_STORAGE_UID","AGENTIC_STORAGE_GID"):
+                env.pop(key,None)
+            file=folder/".env"
+            def run(data):
+                file.write_bytes(data)
+                log=base/"calls"
+                before=log.read_bytes() if log.exists() else b""
+                r=subprocess.run(["sh",str(folder/INIT.name)],env=env,capture_output=True)
+                after=log.read_bytes() if log.exists() else b""
+                return r,before,after
+            # BOM is ignored when interpreting key names, retained when writing.
+            for data in (b"\xef\xbb\xbfAGENTIC_PROJECT_ID=existing\n",
+                         b"\xef\xbb\xbfAGENTIC_PROJECT_ID='existing' # keep\r\n",
+                         b"SECRET.CONFIG='first\nAGENTIC_PROJECT_ID=\nlast'\nAGENTIC_PROJECT_ID=existing\n",
+                         b"SECRET-CONFIG[0]=\"first\nAGENTIC_PROJECT_ID=\nlast\"\nAGENTIC_PROJECT_ID=existing\n"):
+                with self.subTest(data=data):
+                    r,before,after=run(data)
+                    self.assertEqual(r.returncode,0,r.stderr)
+                    self.assertIn(b"AGENTIC_PROJECT_ID=existing",r.stdout)
+                    self.assertTrue(file.read_bytes().startswith(data))
+                    self.assertIn(b"/state existing ",after[len(before):])
+            # Do not interpret an unparsed continuation as a new storage record.
+            for data in (b"X='literal' AGENTIC_PROJECT_ID=existing\n",
+                         b"X='first\nlast' AGENTIC_PROJECT_ID=existing\n",
+                         b"X='first\nlast' UNKNOWN=secret\n",
+                         b"AGENTIC_PROJECT_ID=existing\t# not a Compose comment\n",
+                         b"AGENTIC_PROJECT_ID= # not an empty Compose value\n",
+                         b"UNKNOWN=\xc2\xa0'first\nAGENTIC_PROJECT_ID=\nlast'\n",
+                         b"\xef\xbb\xbfAGENTIC_PROJECT_ID=one\nAGENTIC_PROJECT_ID=two\n"):
+                with self.subTest(data=data):
+                    r,before,after=run(data)
+                    self.assertNotEqual(r.returncode,0,r.stdout)
+                    self.assertEqual(file.read_bytes(),data)
+                    self.assertEqual(before,after)
 
     def test_compose_mounts_only_one_external_volume_with_subpaths(self):
         s = (ROOT/"docker-compose.yml").read_text().split("\n  playwright-cache-init:\n")[0]
