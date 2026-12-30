@@ -7,8 +7,9 @@ Superpowers を使用する設計・実装では、`agentic-orchestration` Skill
 - Antigravity オーケストレーター（既定 Gemini 4 Neon / high）: ユーザーとの対話、進捗管理、実装担当の配分、テスト結果の確認、承認管理。
 - Claude Code 設計担当（既定 Opus 5.6 / medium）: brainstorming / writing-plans の設計・計画案・指摘対応。必ず `agentic-role design` を介する。
 - Codex 独立レビュー担当（既定 GPT-6.3 Astra / max）: 設計、計画、Task ごとの仕様・品質、最終ブランチの独立レビュー。必ず `agentic-role review` を介する。
+- 実装担当（既定 Codex / GPT-6.3 Astra / max）: 承認済み計画を Subagent-Driven Development（SDD）で Task ごとに実装・検証する。既定は `agentic-role implement`、Claude への切替も可能。明示的に Gemini を実装担当に指定した場合のみ、ネイティブの実装サブエージェントを使う。オーケストレーターは実装と独立レビューを別セッションで管理する。
 
-担当モデルと推論強度は利用者が設定・個別指定で変更できる。設定された値を使い、利用者の指定なしにモデルや推論強度を変更しない。CLI・担当・権限制約は変えない。
+担当モデルと推論強度は利用者が設定・個別指定で変更できる。実装担当は `AGENTIC_IMPLEMENT_PROVIDER` または利用者の明示指定を用いる。承認済み計画を実装するときは現行の SDD Skill を読み、必要な Task・BASE・再開情報を一意に特定できなければ実行を止める。設定された値を使い、利用者の指定なしにモデルや推論強度を変更しない。CLI・担当・権限制約は変えない。
 
 設計・レビュー担当の CLI が利用できない場合に、オーケストレーター自身や未指定モデルで代用して合格にしない。上限、認証切れ、権限拒否、タイムアウトは未完了として記録する。秘密情報や認証情報、.env ファイルを読み取ったり出力したりしない。
 

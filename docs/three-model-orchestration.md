@@ -116,3 +116,18 @@ agentic-role review --model "$NEW_MODEL_ID" --effort max --candidate "$CANDIDATE
 - [Superpowers 公式リポジトリ](https://github.com/obra/superpowers)
 - [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)
 - [Codex のモデル利用条件](https://help.openai.com/en/articles/20001354-choosing-a-model-in-chatgpt)
+
+
+## SDD の実装担当を選ぶ
+
+Gemini は設計・計画承認後、現在の Superpowers の SDD 手順（Subagent-Driven Development）に従って Task を分け、実装担当と独立レビューを管理する。既定は Codex (GPT-6.3 Astra / max)。 `AGENTIC_IMPLEMENT_PROVIDER=claude` で Claude (Opus 5.6 / medium) に変更できる。明示的に Gemini を指定した場合はネイティブ SDD の実装担当を使う。提供済みの既存設計/レビュー設定とは独立し、`AGENTIC_CODEX_IMPLEMENT_MODEL` / `AGENTIC_CODEX_IMPLEMENT_EFFORT`、`AGENTIC_CLAUDE_IMPLEMENT_MODEL` / `AGENTIC_CLAUDE_IMPLEMENT_EFFORT` でそれぞれ設定する。個別の `--provider` / `--model` / `--effort` が優先される。
+
+```bash
+agentic-role implement < /tmp/task-prompt.md
+agentic-role implement --provider claude --task task-1 --base "$BASE" < /tmp/task-prompt.md
+agentic-role implement --resume "$IMPLEMENT_SESSION_ID" < /tmp/task-fix.md
+```
+
+実装指示書、進捗・承認、BASE、同じ Task/provider/model/effort のセッション再開、レビュー用資料はオーケストレーターが現行 SDD の記録を参照して管理する。必要な情報が一意に特定できない場合は実装せず停止する。helper は `--task` / `--base` が省略されても現在HEADを記録して前後照合する。明示 BASE は SHA と現在HEADの一致確認用（自動fetch/pullはしない）。resume は正確なセッション UUID のみ許可し、CLI が返したセッションIDが指定された UUID と異なる場合は未完了。Codex の実装は再開時も検査した現在作業ディレクトリを明示する。途中でJSONL出力が途切れても確実な開始IDだけを復旧用に表示し、成功判定には使わない。helper は過去の台帳形式や承認そのものを独自に判定しない。設定が変わった場合も、再開時は記録済みの provider/model/effort を明示する。返す `status` は DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT / BLOCKED（終了コード 0 / 3 / 4 / 1）。DONE も独立レビューのAPPROVEではない。
+
+Claude の実装はツールを Read/Grep/Glob/Edit/Write/Bash に限定し、実モデル識別、購読/アカウント検査を維持する。Codex はJSON出力、明示モデル・推論強度、ChatGPT fileログインを検査（実モデルIDは出力されないため要求値のみ）。両者は専用の非対話・書込み可能な設定を使用し、CLIのネストした実装/レビュー委任を行わない。Claudeのpermission modeはbypassPermissions、Codexはdanger-full-access。これは信頼できるDevContainerでの利用を前提とし、ファイル単位のOS強制ではない。CLI設定隔離と既存のDocker・firewallは維持し、実装担当のcommit/push/merge・無関係な変更・秘密情報の読取りは禁止の役割指示を与える。HEAD/ブランチ変化は拒否し、途中変更を勝手にロールバックしない。実装後はGeminiが実証跡と候補を固定し、別セッションで独立レビューする。

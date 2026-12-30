@@ -150,7 +150,8 @@ def run_native(provider, args, home, binary, lock):
         if read_json_object(safe_path(home, AGY_CONFIG)).get("gcp"):
             raise ProfileError("Orchestrator requires Google account login, not a configured Cloud project.")
     def check_subscription():
-        if provider == "claude" and env.get("AGENTIC_CLAUDE_DESIGN") == "1":
+        if provider == "claude" and any(env.get(flag) == "1" for flag in ("AGENTIC_CLAUDE_DESIGN", "AGENTIC_CLAUDE_IMPLEMENT")):
+            purpose = "implementation" if env.get("AGENTIC_CLAUDE_IMPLEMENT") == "1" else "design"
             auth = subprocess.run([str(binary), "auth", "status"], check=False,
                                   text=True, capture_output=True, stdin=subprocess.DEVNULL, env=env, pass_fds=inherited)
             try:
@@ -159,21 +160,22 @@ def run_native(provider, args, home, binary, lock):
                 status = None
             if (auth.returncode != 0 or not isinstance(status, dict)
                 or status.get("loggedIn") is not True or status.get("authMethod") != "claude.ai"):
-                raise ProfileError("Scripted Claude design requires subscription login.")
+                raise ProfileError(f"Scripted Claude {purpose} requires subscription login.")
             identity = status.get("email") or status.get("userId") or status.get("accountId")
             if not isinstance(identity,str) or not identity.strip():
                 raise ProfileError("Cannot verify the Claude login identity.")
             return (identity, status.get("orgId"), status.get("authMethod"))
-        if provider == "codex" and env.get("AGENTIC_CODEX_REVIEW") == "1":
+        if provider == "codex" and any(env.get(flag) == "1" for flag in ("AGENTIC_CODEX_REVIEW", "AGENTIC_CODEX_IMPLEMENT")):
+            purpose = "implementation" if env.get("AGENTIC_CODEX_IMPLEMENT") == "1" else "review"
             config = parse_toml(safe_path(home, CODEX_CONFIG))
             if config.get("cli_auth_credentials_store", "file") != "file":
-                raise ProfileError("Scripted Codex review requires file-based ChatGPT login.")
+                raise ProfileError(f"Scripted Codex {purpose} requires file-based ChatGPT login.")
             status = subprocess.run([str(binary), "--no-daemon", "-c", 'cli_auth_credentials_store="file"',
                                      "-c", 'model_provider="openai"', "login", "status"],
                                     check=False, text=True, capture_output=True,
                                     stdin=subprocess.DEVNULL, env=env, pass_fds=inherited)
             if status.returncode != 0 or "Logged in using ChatGPT" not in status.stderr.splitlines():
-                raise ProfileError("Scripted Codex review requires ChatGPT login.")
+                raise ProfileError(f"Scripted Codex {purpose} requires ChatGPT login.")
             # Read only account identity, never return or print bearer tokens.
             data = read_json_object(safe_path(home, ".codex/auth.json"))
             tokens = data.get("tokens")

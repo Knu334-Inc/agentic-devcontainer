@@ -191,6 +191,36 @@ class ProfileTests(unittest.TestCase):
                     profile.run_direct("agy",["--remote-control"],self.a,Path("/fake/agy"))
                 run.assert_not_called()
 
+    def test_implementation_requires_subscription_and_checks_identity(self):
+        for provider,flag in (("claude","AGENTIC_CLAUDE_IMPLEMENT"),("codex","AGENTIC_CODEX_IMPLEMENT")):
+            with self.subTest(provider=provider):
+                auth=self.put(self.a,".codex/auth.json",self.synthetic_auth("user",account="first"))
+                calls=[]
+                def child(args, **kwargs):
+                    calls.append(args)
+                    if "status" in args:
+                        if provider=="claude":
+                            return type("Result",(),{"returncode":0,"stdout":json.dumps({"loggedIn":True,"authMethod":"claude.ai","email":"old" if len(calls)==1 else "changed"})})()
+                        return type("Result",(),{"returncode":0,"stderr":"Logged in using ChatGPT\n"})()
+                    if provider=="codex":
+                        auth.write_text(self.synthetic_auth("user",account="changed"))
+                    return type("Result",(),{"returncode":0})()
+                with patch.dict(profile.os.environ,{flag:"1"}):
+                    with patch.object(profile.subprocess,"run",side_effect=child):
+                        with self.assertRaisesRegex(profile.ProfileError,"identity changed"):
+                            profile.run_direct(provider,["exec"],self.a,Path("/fake"))
+                self.assertEqual(len(calls),3)
+
+    def test_implementation_never_uses_api_key_login(self):
+        for provider,flag in (("claude","AGENTIC_CLAUDE_IMPLEMENT"),("codex","AGENTIC_CODEX_IMPLEMENT")):
+            with self.subTest(provider=provider):
+                status=type("Result",(),{"returncode":0,"stdout":'{"loggedIn":true,"authMethod":"api_key"}',"stderr":"API key configured\n"})()
+                with patch.dict(profile.os.environ,{flag:"1"}):
+                    with patch.object(profile.subprocess,"run",return_value=status) as child:
+                        with self.assertRaises(profile.ProfileError):
+                            profile.run_direct(provider,["exec"],self.a,Path("/fake"))
+                        self.assertEqual(child.call_count,1)
+
     def test_initialize_excludes_cli_invocation_but_uses_native_tools(self):
         calls=[]
         shared=self.a/".agentic-profile"
