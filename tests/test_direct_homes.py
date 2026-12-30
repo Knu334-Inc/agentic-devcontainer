@@ -64,6 +64,89 @@ class DirectHomesTests(unittest.TestCase):
             self.assertEqual(new.read_text(),'{"updated":true}')
             self.assertEqual((old/"auth.json").read_text(),'{"synthetic":true}')
 
+    def test_claude_migration_copies_only_matching_account_metadata(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            shared=root/"shared"/"profile"/"claude"/".claude"
+            local=root/"projects"/"redpower"/"claude"
+            shared.mkdir(parents=True);local.mkdir(parents=True)
+            for p in (root/"shared",root/"shared"/"profile",shared.parent,shared,
+                      root/"projects",local.parent,local):p.chmod(0o700)
+            account="11111111-1111-4111-8111-111111111111"
+            org="22222222-2222-4222-8222-222222222222"
+            cred={"claudeAiOauth":{"accountUuid":account,"organizationUuid":org,"accessToken":"synthetic-token"}}
+            metadata={"oauthAccount":{"accountUuid":account,"organizationUuid":org,"emailAddress":"synthetic@example.invalid","organizationName":"Synthetic"},"projects":{"/workspace":{"hasTrustDialogAccepted":True}},"mcpServers":{"private":{"secret":"not-to-copy"}}}
+            (shared/".credentials.json").write_text(json.dumps(cred))
+            (local/".claude.json").write_text(json.dumps(metadata))
+            (local/".credentials.json").write_text(json.dumps(cred))
+            result=self.prepare(root,"redpower","RedPower",migrate=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            new=root/"shared"/"homes"/"claude"
+            self.assertEqual(json.loads((new/".credentials.json").read_text()),cred)
+            self.assertTrue((new/".claude.json").is_file(), "matching account metadata must accompany credentials")
+            actual=json.loads((new/".claude.json").read_text())
+            self.assertEqual(actual,{"oauthAccount":metadata["oauthAccount"]})
+            self.assertEqual(json.loads((local/".claude.json").read_text()),metadata)
+            self.assertEqual((new/".claude.json").stat().st_mode & 0o777,0o600)
+            self.assertNotIn("synthetic-token",result.stdout+result.stderr)
+            self.assertNotIn("synthetic@example.invalid",result.stdout+result.stderr)
+
+    def test_claude_migration_refuses_incomplete_or_mismatched_identity(self):
+        for mode in ("missing","wrong-account","wrong-org","no-email","invalid-json","symlink","credential-missing-id","credential-invalid"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as d:
+                root=Path(d)
+                shared=root/"shared"/"profile"/"claude"/".claude"
+                local=root/"projects"/"redpower"/"claude"
+                shared.mkdir(parents=True);local.mkdir(parents=True)
+                for p in (root/"shared",root/"shared"/"profile",shared.parent,shared,
+                          root/"projects",local.parent,local):p.chmod(0o700)
+                account="11111111-1111-4111-8111-111111111111"
+                org="22222222-2222-4222-8222-222222222222"
+                cred={"claudeAiOauth":{"accountUuid":account,"organizationUuid":org,"accessToken":"synthetic-token"}}
+                old=shared/".credentials.json"
+                if mode=="credential-missing-id":del cred["claudeAiOauth"]["accountUuid"]
+                old.write_text("{" if mode=="credential-invalid" else json.dumps(cred))
+                metadata={"oauthAccount":{"accountUuid":account,"organizationUuid":org,"emailAddress":"synthetic@example.invalid"}}
+                if mode=="wrong-account":metadata["oauthAccount"]["accountUuid"]="33333333-3333-4333-8333-333333333333"
+                if mode=="wrong-org":metadata["oauthAccount"]["organizationUuid"]="33333333-3333-4333-8333-333333333333"
+                if mode=="no-email":metadata["oauthAccount"]["emailAddress"]=None
+                if mode=="invalid-json":(local/".claude.json").write_text("{")
+                elif mode=="symlink":
+                    outside=root/"outside";outside.write_text(json.dumps(metadata))
+                    (local/".claude.json").symlink_to(outside)
+                elif mode!="missing":(local/".claude.json").write_text(json.dumps(metadata))
+                before=old.read_bytes()
+                result=self.prepare(root,"redpower","RedPower",migrate=True)
+                self.assertEqual(result.returncode,0,result.stderr)
+                new=root/"shared"/"homes"/"claude"
+                self.assertFalse((new/".credentials.json").exists())
+                self.assertFalse((new/".claude.json").exists())
+                self.assertIn("claude auth login",result.stdout+result.stderr)
+                self.assertEqual(old.read_bytes(),before)
+                self.assertNotIn("synthetic-token",result.stdout+result.stderr)
+                self.assertNotIn("synthetic@example.invalid",result.stdout+result.stderr)
+                # A later migration cannot wipe a successfully reauthenticated home.
+                (new/".credentials.json").write_text("new-auth")
+                second=self.prepare(root,"redpower","RedPower",migrate=True)
+                self.assertEqual(second.returncode,0,second.stderr)
+                self.assertEqual((new/".credentials.json").read_text(),"new-auth")
+
+    def test_legacy_claude_credential_directory_refuses_activation(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            old=root/"shared"/"profile"/"claude"/".claude"
+            old.mkdir(parents=True)
+            for p in (root/"shared",root/"shared"/"profile",old.parent,old):p.chmod(0o700)
+            credential=old/".credentials.json"
+            credential.mkdir()
+            (credential/"legacy").write_text("retained")
+            result=self.prepare(root,"redpower","RedPower",migrate=True)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn("Claude credential must be a regular file",result.stderr)
+            self.assertEqual((credential/"legacy").read_text(),"retained")
+            self.assertFalse((root/"shared"/"homes").exists())
+            self.assertFalse(list((root/"shared").glob(".homes.*")))
+
     def test_existing_project_only_layout_requires_explicit_migration(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
@@ -115,6 +198,7 @@ class DirectHomesTests(unittest.TestCase):
             r=subprocess.run(["sh",str(p/"init-agentic-storage.sh"),"--migrate"],env={**env,"ACTIVE":"0"},capture_output=True,text=True)
             self.assertEqual(r.returncode,0,r.stderr)
             self.assertIn("AGENTIC_WORKSPACE_BASENAME=RedPower",(p/".env").read_text())
+            self.assertIn("node:26-trixie-slim sh -s", (root/"calls").read_text())
 
     def test_real_concurrent_foreground_wrapper_invocations(self):
         # Mock the provider binary, not the wrapper or its process lifecycle.

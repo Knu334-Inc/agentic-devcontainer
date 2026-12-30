@@ -99,9 +99,13 @@ if [ "$migrate" = migrate ]; then
     [ -z "$running" ] || fail "Stop all containers using this volume before migrating."
 fi
 docker volume create "$volume" >/dev/null
+# The ordinary lightweight initializer stays on BusyBox. Only explicit legacy
+# migration needs JSON parsing; use the same Node base as the development image.
+storage_image=busybox:1.37
+[ "$migrate" != migrate ] || storage_image=node:26-trixie-slim
 docker run --rm -i --network none --user 0:0 \
     --mount "type=volume,src=$volume,dst=/state,volume-nocopy" \
-    busybox:1.37 sh -s -- /state "$project" "$uid" "$gid" "$workspace" "$migrate" "$(dirname "$dir")" < "$dir/prepare-agentic-storage.sh"
+    "$storage_image" sh -s -- /state "$project" "$uid" "$gid" "$workspace" "$migrate" "$(dirname "$dir")" < "$dir/prepare-agentic-storage.sh"
 
 [ ! -L "$envfile" ] || fail ".env changed during setup; not replaced."
 if [ "$existing" = yes ]; then

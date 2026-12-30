@@ -101,12 +101,65 @@ if [ ! -e "$homes" ]; then
                 entry="$src/$rel"
                 [ ! -L "$(dirname "$entry")" ] && [ ! -L "$entry" ] || fail "Unexpected legacy profile symlink."
                 [ -e "$entry" ] || continue
+                if [ "$provider" = claude ] && [ "$rel" = .credentials.json ]; then
+                    [ -f "$entry" ] || fail "Claude credential must be a regular file; inspect legacy data before migration."
+                fi
                 bad=$(find "$entry" ! -type d ! -type f -print -quit) || fail "Could not validate legacy profile."
                 [ -z "$bad" ] || fail "Legacy profile contains a symlink or special file; inspect before migration."
                 target="$stage/$provider/$rel"
                 mkdir -p "$(dirname "$target")"
                 cp -a "$entry" "$target"
             done
+            # Claude stores account metadata separately from its OAuth tokens.
+            # The old sync intentionally omitted the mixed .claude.json, so
+            # copying credentials alone can report loggedIn with a null identity.
+            # Match both native IDs against the selected old project's metadata;
+            # never import its per-project state or any unrelated config.
+            if [ "$provider" = claude ] && [ -f "$stage/claude/.credentials.json" ]; then
+                node - "$stage/claude" "$root/projects/$project/claude" <<'NODE'
+const fs = require("node:fs");
+const path = require("node:path");
+const [stage, legacy] = process.argv.slice(2);
+const credential = path.join(stage, ".credentials.json");
+const readObject = file => {
+    try {
+        const info = fs.lstatSync(file);
+        if (!info.isFile()) return null;
+        const obj = JSON.parse(fs.readFileSync(file, "utf8"));
+        return obj && typeof obj === "object" && !Array.isArray(obj) ? obj : null;
+    } catch { return null; }
+};
+const isObject = o => o && typeof o === "object" && !Array.isArray(o);
+const validId = id => typeof id === "string" &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
+const nonempty = s => typeof s === "string" && s.trim().length > 0;
+let old = null;
+try {
+    if (fs.lstatSync(legacy).isDirectory()) old = readObject(path.join(legacy, ".claude.json"));
+} catch { /* missing or inaccessible old metadata */ }
+const auth = readObject(credential)?.claudeAiOauth;
+const account = old?.oauthAccount;
+if (isObject(auth) && isObject(account) &&
+    validId(auth.accountUuid) && validId(auth.organizationUuid) &&
+    auth.accountUuid === account.accountUuid &&
+    auth.organizationUuid === account.organizationUuid &&
+    nonempty(account.emailAddress)) {
+    const oauthAccount = {
+        accountUuid: account.accountUuid,
+        emailAddress: account.emailAddress,
+        organizationUuid: account.organizationUuid
+    };
+    if (nonempty(account.organizationName)) oauthAccount.organizationName = account.organizationName;
+    fs.writeFileSync(path.join(stage, ".claude.json"), JSON.stringify({oauthAccount}) + "\n",
+        {mode: 0o600, flag: "wx"});
+    console.log("Claude account metadata matched; migrated identity only.");
+} else {
+    // Only discard the newly staged copy; leave all legacy data untouched.
+    fs.unlinkSync(credential);
+    console.log("Claude account metadata cannot be matched; run claude auth login once in the new container. Legacy credentials retained.");
+}
+NODE
+            fi
             chown -R "$uid:$gid" "$stage/$provider"
             chmod 700 "$stage/$provider"
         done
