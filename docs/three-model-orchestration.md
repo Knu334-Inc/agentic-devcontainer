@@ -10,7 +10,7 @@
 
 ## 初回セットアップ
 
-1. 最初にホストで [外部共有ボリュームとリポジトリ用領域](shared-agent-profile.md) を用意し、DevContainer を再ビルドする。認証・グローバル設定と、リポジトリ固有の会話を1ボリューム内の異なる領域に保持する。
+1. 最初にホストで [外部共有ボリュームとリポジトリ用領域](shared-agent-profile.md) を用意し、DevContainer を再ビルドする。認証・グローバル設定・会話は1ボリューム内の共通ネイティブCLIホームに保存し、作業フォルダごとのCLI会話分類を使う。
 2. Linux の Secret Service を利用するため、コンテナのターミナルで次を実行する。パスワードはログインキーチェーンの新規作成・解除に使うローカルのパスワード。Google のパスワードではない。空のパスワードやファイルへの平文保存は使わない。
 
    ```bash
@@ -56,7 +56,7 @@ agentic-orchestrator --remote-control
 
 Claude Code 単体でも同様に tmux の中で `claude --remote-control`（既存セッション内では `/remote-control`）を実行でき、foreground の `claude remote-control` サーバーモードも利用できる。公式の claude.ai サブスクリプションログインと直接の Anthropic API 接続が必要。プロキシやAPIキーを設定している場合はRemote Control起動前に外しておく。各CLIは従来のユーザー承認・接続手順に従う。
 
-共有認証の更新競合を防ぐロックはCLIプロセス終了まで保持する。同じプロバイダーのRemote Controlと別呼び出しを同時使用することはできない。Codex も別のtmux内で `codex remote-control --no-daemon` を実行して foreground の Remote Control サーバーを開始できる（通常のTUIをそのまま遠隔操作する方式ではない）。`codex remote-control start/stop/pair` は常駐デーモンの操作で `--no-daemon` と併用不可。同じ Codex が稼働中は独立レビューも起動できない。Antigravity の常駐デーモン `agy remote-control start` と共有ローカルサーバーは対象外。リモート接続を切ってCLIを正常終了した後は、必要に応じて再開する。接続そのものは各アカウントで実動作を確認する必要がある。
+共通CLIホームへ直接保存し、長時間の独自プロバイダーロックは取得しない。Claude/Codex のRemote Controlと別の役割呼び出しは独自ロックでブロックされない。Codex は別のtmux内で `codex remote-control --no-daemon` を実行して foreground の Remote Control サーバーを開始できる。常駐デーモン操作は対象外。Antigravityのキーリングセッションは共通ボリュームにつき1つずつ。ネイティブCLIの同時利用・実際の遠隔接続は実アカウントで確認が必要。通常CLI同士は共有ロックを使い並行できるが、既存設定を失わないよう初期化は稼働中のCLIがある場合に延期する。CLIが稼働中のアカウント切り替えやログアウトは避ける。役割前後の認証ID比較は変更検出であり、同時ログイン切替との完全な原子性を保証する仕組みではない。IDが確認できない場合はBLOCKED。
 
 参考: [Antigravity Remote Control](https://antigravity.google/docs/remote-control/?tab=cli)・[Claude Code Remote Control](https://code.claude.com/docs/en/remote-control)
 
@@ -94,7 +94,7 @@ agentic-role review --model "$NEW_MODEL_ID" --effort max --candidate "$CANDIDATE
 
 ## CLI helper
 
-`agentic-role design` と `agentic-role review --candidate <ID>` は、依頼プロンプトを標準入力で受け取り、結果の JSON を標準出力に返す。両者ともモデルと指定された推論レベルを明示し、結果JSONに `requested_model` と `requested_effort` を記録する。既存の API/proxy 環境変数と Claude の推論強度を上書きする環境変数を子プロセスから除外する。推論強度は要求値であり、各契約・管理者制約による実際の上限を保証するものではない。Claude は共有ロック内でサブスクリプション認証を確認してそのまま実行し、専用の safe-mode と空の設定ソース・MCP設定、読取専用ツールで実行する。設計者の役割は system prompt に追加し、プロバイダーが出す主会話のモデルIDを確認できたときだけ `actual_model` を含む成功JSONを返す。モデルの利用不可による自動代替を無効にし、別モデルでの応答やモデル証跡の欠落は未完了とする。Codex はユーザー設定と既存の実行許可ルールを読み込まない起動オプションを使用し、プロジェクトを未信頼、hooks/plugins/apps/複数エージェントを無効にし、read-only sandbox を明示する。専用レビューは共有ロック内で file 形式の ChatGPT ログインを非破壊確認し、API認証や file 以外の認証ストア（auto・keyring を含む）なら起動せず BLOCKED とする（既存認証をログアウトしない）。専用ヘルパーはインストール済みの共有プロファイル用ラッパーを絶対パスで起動する。通常の直接 CLI 起動は従来の設定に従う。`agentic-orchestrator` は Gemini API キーを渡さず、Googleアカウントの経路を明示する（Cloudプロジェクト設定を検出したら停止）。管理者の設定が存在するローカル環境では専用設計/レビューヘルパーは起動せず、組織ポリシーに沿った別手順の確認が必要。契約上の課金設定・遠隔管理ポリシーは別途確認する。これは信頼できるローカルリポジトリを対象にした分担であり、同一 OS ユーザーの CLI 間の完全なセキュリティ隔離ではない。
+`agentic-role design` と `agentic-role review --candidate <ID>` は、依頼プロンプトを標準入力で受け取り、結果の JSON を標準出力に返す。両者ともモデルと指定された推論レベルを明示し、結果JSONに `requested_model` と `requested_effort` を記録する。既存の API/proxy 環境変数と Claude の推論強度を上書きする環境変数を子プロセスから除外する。推論強度は要求値であり、各契約・管理者制約による実際の上限を保証するものではない。Claude は実行前後にネイティブホームのサブスクリプション認証を確認し、専用の safe-mode と空の設定ソース・MCP設定、読取専用ツールで実行する。設計者の役割は system prompt に追加し、プロバイダーが出す主会話のモデルIDを確認できたときだけ `actual_model` を含む成功JSONを返す。モデルの利用不可による自動代替を無効にし、別モデルでの応答やモデル証跡の欠落は未完了とする。Codex はユーザー設定と既存の実行許可ルールを読み込まない起動オプションを使用し、プロジェクトを未信頼、hooks/plugins/apps/複数エージェントを無効にし、read-only sandbox を明示する。専用レビューは実行前後に file 形式の ChatGPT ログインを非破壊確認し、API認証や file 以外の認証ストア（auto・keyring を含む）なら起動せず BLOCKED とする（既存認証をログアウトしない）。専用ヘルパーはインストール済みの直接共有ホーム用ラッパーを絶対パスで起動する。通常の直接 CLI 起動は従来の設定に従う。`agentic-orchestrator` は Gemini API キーを渡さず、Googleアカウントの経路を明示する（Cloudプロジェクト設定を検出したら停止）。管理者の設定が存在するローカル環境では専用設計/レビューヘルパーは起動せず、組織ポリシーに沿った別手順の確認が必要。契約上の課金設定・遠隔管理ポリシーは別途確認する。これは信頼できるローカルリポジトリを対象にした分担であり、同一 OS ユーザーの CLI 間の完全なセキュリティ隔離ではない。
 
 - review の 0 は完全な APPROVE、3 は NEEDS_FIXES、それ以外は BLOCKED/実行失敗。候補 ID や指摘と判定が矛盾すると失敗。
 - `--resume <SESSION_ID>` で同じセッションを再開する。ID を控え、別セッションを誤って再開しない。
@@ -107,7 +107,7 @@ agentic-role review --model "$NEW_MODEL_ID" --effort max --candidate "$CANDIDATE
 ~/.local/share/agentic-profile-venv/bin/python -m unittest discover -s tests -v
 ```
 
-模擬 CLI によりモデル指定・読取専用・明示 resume・認証拒否・異常終了・矛盾したレビューの拒否を検査する。さらに2つの仮想リポジトリで共有プロファイルの同期・競合・信頼設定と会話の分離も検査する。Docker ビルド後は実際のアカウントで `agy login --status`・`agy models`、通常の Claude/Codex ログイン状態、専用 Skill の発見、短い設計とレビューの試行を確認する。模擬試験は実際のプロバイダー認証や実モデルの応答を保証しない。
+模擬 CLI によりモデル指定・読取専用・明示 resume・認証拒否・異常終了・矛盾したレビューの拒否を検査する。さらに2つの仮想リポジトリで共有ホーム・作業パスの衝突防止・旧データの移行・ネイティブCLI呼び出しを検査する。Docker ビルド後は実際のアカウントで `agy login --status`・`agy models`、通常の Claude/Codex ログイン状態、専用 Skill の発見、短い設計とレビューの試行を確認する。模擬試験は実際のプロバイダー認証や実モデルの応答を保証しない。
 
 ## 参考
 

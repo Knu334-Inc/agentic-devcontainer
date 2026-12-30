@@ -99,12 +99,12 @@ RUN SNIPPET="export PROMPT_COMMAND='history -a' && export HISTFILE=/commandhisto
 ENV DEVCONTAINER=true
 
 # Create workspace and config directories and set permissions
-RUN mkdir -p /workspace /home/node/.claude && \
-  mkdir -p /workspace /home/node/.codex && \
-  mkdir -p /workspace /home/node/.agents && \
-  chown -R node:node /workspace /home/node/.claude && \
-  chown -R node:node /workspace /home/node/.codex && \
-  chown -R node:node /workspace /home/node/.agents && \
+RUN mkdir -p /workspaces /home/node/.claude && \
+  mkdir -p /workspaces /home/node/.codex && \
+  mkdir -p /workspaces /home/node/.agents && \
+  chown -R node:node /workspaces /home/node/.claude && \
+  chown -R node:node /workspaces /home/node/.codex && \
+  chown -R node:node /workspaces /home/node/.agents && \
   mkdir -p /home/node/.gemini /home/node/.local/share/keyrings && \
   chown -R node:node /home/node/.gemini /home/node/.local && \
   chmod 0700 /home/node/.gemini /home/node/.local/share/keyrings && \
@@ -113,7 +113,7 @@ RUN mkdir -p /workspace /home/node/.claude && \
   chown -R node:node /home/node/.agentic-profile /home/node/.local/share/keyrings /home/node/.agents/skills && \
   chmod 0700 /home/node/.agentic-profile /home/node/.agents/skills
 
-WORKDIR /workspace
+WORKDIR /workspaces
 
 ARG GIT_DELTA_VERSION=0.19.2
 RUN ARCH=$(dpkg --print-architecture) && \

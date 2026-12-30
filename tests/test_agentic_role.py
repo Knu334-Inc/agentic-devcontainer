@@ -211,6 +211,14 @@ class RoleTests(unittest.TestCase):
             self.assertIn(flag,c["args"])
         self.assertTrue(any('trust_level="untrusted"' in a for a in c["args"]))
 
+    def test_review_marks_configured_workspace_and_current_directory_untrusted(self):
+        root="/workspaces/RedPower"
+        r,c=self.invoke("review",overrides={"AGENTIC_WORKSPACE_PATH":root})
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertIn('projects.'+json.dumps(root)+'.trust_level="untrusted"',c["args"])
+        self.assertIn('projects.'+json.dumps(str(Path.cwd().resolve()))+'.trust_level="untrusted"',c["args"])
+        self.assertNotIn('projects."/workspace".trust_level="untrusted"',c["args"])
+
     def test_design_requires_subscription(self):
         r, c = self.invoke("design", "api")
         self.assertNotEqual(r.returncode, 0)

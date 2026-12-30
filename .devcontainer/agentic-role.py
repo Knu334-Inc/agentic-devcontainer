@@ -196,7 +196,8 @@ def review(prompt, resume, candidate, env, effort, model):
     # path-based trust cannot silently become part of the review context.
     # Mark both the workspace root and cwd untrusted; do not use --trust.
     cwd = str(Path.cwd().resolve())
-    trust_paths = sorted({"/workspace", cwd})
+    workspace = str(Path(env.get("AGENTIC_WORKSPACE_PATH", cwd)).resolve())
+    trust_paths = sorted({workspace, cwd})
     args = [str(WRAPPER_DIR / "codex"), "--no-daemon", "exec", "--ignore-user-config", "--ignore-rules", "-m", model,
             "-s", "read-only",
             "-c", "features.hooks=false", "-c", "features.plugins=false",

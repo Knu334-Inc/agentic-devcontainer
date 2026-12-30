@@ -26,6 +26,7 @@ services:
         condition: service_completed_successfully
         required: false
     cap_drop: [NET_ADMIN, NET_RAW]
+    working_dir: /workspaces/${AGENTIC_WORKSPACE_BASENAME:?Run init-agentic-storage.sh}
     volumes:
       - type: volume
         source: agentic-storage
@@ -38,19 +39,19 @@ services:
         target: /home/node/.claude
         volume:
           nocopy: true
-          subpath: projects/${AGENTIC_PROJECT_ID:?Set a unique AGENTIC_PROJECT_ID}/claude
+          subpath: shared/homes/claude
       - type: volume
         source: agentic-storage
         target: /home/node/.codex
         volume:
           nocopy: true
-          subpath: projects/${AGENTIC_PROJECT_ID:?Set a unique AGENTIC_PROJECT_ID}/codex
+          subpath: shared/homes/codex
       - type: volume
         source: agentic-storage
         target: /home/node/.agents
         volume:
           nocopy: true
-          subpath: projects/${AGENTIC_PROJECT_ID:?Set a unique AGENTIC_PROJECT_ID}/agents
+          subpath: shared/homes/agents
       - type: volume
         source: agentic-storage
         target: /home/node/.agents/skills
@@ -62,13 +63,13 @@ services:
         target: /home/node/.agentic-profile
         volume:
           nocopy: true
-          subpath: shared/profile
+          subpath: shared/locks
       - type: volume
         source: agentic-storage
         target: /home/node/.gemini
         volume:
           nocopy: true
-          subpath: projects/${AGENTIC_PROJECT_ID:?Set a unique AGENTIC_PROJECT_ID}/agy
+          subpath: shared/homes/agy
       - type: volume
         source: agentic-storage
         target: /home/node/.local/share/keyrings
@@ -81,9 +82,14 @@ services:
         volume:
           nocopy: true
           subpath: shared/playwright-browsers
-      - ${LOCAL_WORKSPACE_FOLDER:-.}/..:/workspace
+      - type: bind
+        source: ..
+        target: /workspaces/${AGENTIC_WORKSPACE_BASENAME:?Run init-agentic-storage.sh}
+        bind:
+          create_host_path: false
     environment:
       CLAUDE_CONFIG_DIR: /home/node/.claude
+      AGENTIC_WORKSPACE_PATH: /workspaces/${AGENTIC_WORKSPACE_BASENAME:?Run init-agentic-storage.sh}
       POWERLEVEL9K_DISABLE_GITSTATUS: "true"
       GH_TOKEN: ${GH_TOKEN}
       GIT_USER_NAME: ${GIT_USER_NAME:-}

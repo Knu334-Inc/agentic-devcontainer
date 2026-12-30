@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parents[1] / ".devcontainer"
 PREPARE = ROOT / "prepare-agentic-storage.sh"
 NEON = ROOT / "agentic-neon.sh"
 INIT = ROOT / "init-agentic-storage.sh"
-PROJECT_DIRS = ("claude", "codex", "agy", "agents", "commandhistory")
-SHARED_DIRS = ("profile", "keyrings", "skills", "playwright-browsers")
+PROJECT_DIRS = ("commandhistory", "workspace-name")
+SHARED_DIRS = ("profile", "locks", "keyrings", "skills", "playwright-browsers", "homes", "workspaces")
 
 
 class StorageTests(unittest.TestCase):
@@ -30,8 +30,9 @@ class StorageTests(unittest.TestCase):
             for project in ("redpower", "another"):
                 self.assertEqual({p.name for p in (root/"projects"/project).iterdir()}, set(PROJECT_DIRS))
             history = root/"projects/redpower/codex/session.json"
+            history.parent.mkdir(mode=0o700)
             history.write_text("private")
-            common = root/"shared/profile/auth.json"
+            common = root/"shared/homes/codex/auth.json"
             common.write_text("test")
             self.assertEqual(self.prepare(root, "redpower").returncode, 0)
             self.assertEqual(history.read_text(), "private")
@@ -122,7 +123,7 @@ exit "${FAIL_DOCKER:-0}"
                 return subprocess.run(["sh",str(folder/INIT.name),*args],env={**env,**(extra or {})},cwd=base,text=True,capture_output=True)
             r=run()
             self.assertEqual(r.returncode,0,r.stderr)
-            self.assertEqual(file.read_text(),original.replace("AGENTIC_PROJECT_ID='' # preserve","AGENTIC_PROJECT_ID=redpower # preserve"))
+            self.assertEqual(file.read_text(),original.replace("AGENTIC_PROJECT_ID='' # preserve","AGENTIC_PROJECT_ID=redpower # preserve")+"AGENTIC_WORKSPACE_BASENAME=RedPower\n")
             self.assertNotIn("synthetic",r.stdout+r.stderr)
             self.assertIn("volume create custom-state",log.read_text())
             snapshot=file.read_bytes();n=len(log.read_text().splitlines())
@@ -208,8 +209,8 @@ exit "${FAIL_DOCKER:-0}"
     def test_compose_mounts_only_one_external_volume_with_subpaths(self):
         s = (ROOT/"docker-compose.yml").read_text().split("\n  playwright-cache-init:\n")[0]
         self.assertEqual(s.count("source: agentic-storage\n"), 9)
-        self.assertEqual(s.count("subpath: shared/"), 4)
-        self.assertEqual(s.count("subpath: projects/"), 5)
+        self.assertEqual(s.count("subpath: shared/"), 8)
+        self.assertEqual(s.count("subpath: projects/"), 1)
         self.assertIn("external: true", (ROOT/"docker-compose.yml").read_text())
         self.assertEqual(s.count("nocopy: true"), 9)
         for old in ("claude-code-config:", "codex-config:", "antigravity-config:", "codex-agents:", "claude-code-bashhistory:"):

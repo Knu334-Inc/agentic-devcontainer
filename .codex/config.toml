@@ -6,7 +6,7 @@ matcher = "Bash"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = "bash /workspace/.codex/hooks/check-bash-command.sh"
+command = 'root="${AGENTIC_WORKSPACE_PATH:-}"; test -n "$root" || exit 2; root=$(git -C "$root" rev-parse --show-toplevel) || exit 2; test -f "$root/.codex/hooks/check-bash-command.sh" || exit 2; exec bash "$root/.codex/hooks/check-bash-command.sh"'
 
 [tui]
 status_line = ["model-with-reasoning", "current-dir", "git-branch", "five-hour-limit", "weekly-limit", "context-used"]

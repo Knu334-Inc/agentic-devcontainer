@@ -2,11 +2,11 @@
 # Accept a conservative subset of Compose dotenv syntax; ambiguous records
 # stop before Docker runs. Preserve unrelated records, including quoted values.
 BEGIN {
-  n=4
+  n=5
   keys[1]="AGENTIC_STORAGE_VOLUME"; keys[2]="AGENTIC_PROJECT_ID"
-  keys[3]="AGENTIC_STORAGE_UID"; keys[4]="AGENTIC_STORAGE_GID"
+  keys[3]="AGENTIC_STORAGE_UID"; keys[4]="AGENTIC_STORAGE_GID"; keys[5]="AGENTIC_WORKSPACE_BASENAME"
   want[keys[1]]=volume; want[keys[2]]=project
-  want[keys[3]]=uid; want[keys[4]]=gid
+  want[keys[3]]=uid; want[keys[4]]=gid; want[keys[5]]=workspace
   for(i=1;i<=n;i++) known[keys[i]]=1
   sq=sprintf("%c",39); bom=sprintf("%c%c%c",239,187,191)
   # Compose also trims U+0085 and U+00A0 after the assignment separator.
@@ -49,6 +49,7 @@ function suffix(v) {
   if(line ~ /^export[ \t\f\v\r]+/) sub(/^export[ \t\f\v\r]+/,"",line)
   if(!match(line,/^[A-Za-z0-9_.\[\]-]+/)) die("unsupported assignment syntax; file unchanged")
   key=substr(line,1,RLENGTH); rest=trim(substr(line,RLENGTH+1))
+  if(key=="COMPOSE_ENV_FILES" || key=="COMPOSE_DISABLE_ENV_FILE") die("unsupported Compose env-file override " key)
   if(rest !~ /^[=:]/){
     if(rest!="" || key=="export" || key in known) die("unsupported or inherited assignment; file unchanged")
     if(mode=="write") print original
