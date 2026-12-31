@@ -114,7 +114,7 @@ services:
   # Keep the network namespace alive without any project or credential
   # mount. The privileged firewall setup exits before the devcontainer starts.
   network-owner:
-    image: busybox:1.37
+    image: busybox:latest
     user: "65534:65534"
     init: true
     command: ["sleep", "2147483647"]
