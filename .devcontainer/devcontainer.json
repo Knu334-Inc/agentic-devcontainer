@@ -2,7 +2,9 @@
   "name": "Coding Agent Sandbox",
   "dockerComposeFile": "docker-compose.yml",
   "service": "devcontainer",
-  "workspaceFolder": "/workspace",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+  "initializeCommand": ["bash", "${localWorkspaceFolder}/.devcontainer/init-agentic-storage.sh", "--workspace-name", "${localWorkspaceFolderBasename}"],
+  "overrideCommand": false,
   "remoteUser": "node",
   "forwardPorts": [],
   "customizations": {
@@ -21,6 +23,6 @@
       }
     }
   },
-  "postStartCommand": "/usr/local/bin/init-git.sh && /usr/local/bin/init-playwright-cli.sh && sudo /usr/local/bin/init-firewall.sh && /usr/local/bin/init-context7.sh && /usr/local/bin/init-statusline.sh",
+  "postStartCommand": "/home/node/.local/share/agentic-profile-venv/bin/python -I -B /usr/local/lib/agentic-firewall-ready.py && /usr/local/bin/init-git.sh && /usr/local/bin/init-agentic-profile.sh",
   "waitFor": "postStartCommand"
 }

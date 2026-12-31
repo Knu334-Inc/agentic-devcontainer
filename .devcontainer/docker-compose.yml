@@ -1,26 +1,95 @@
 services:
   devcontainer:
     init: true
-    command: sleep infinity
+    network_mode: service:network-owner
+    entrypoint: ["/home/node/.local/share/agentic-profile-venv/bin/python", "-I", "-B", "/usr/local/lib/agentic-firewall-ready.py", "--exec"]
+    command: ["sleep", "infinity"]
     build:
       context: .
       dockerfile: Dockerfile
+      target: devcontainer
+      additional_contexts:
+        playwright-cache-image: service:playwright-cache-init
       args:
         TZ: "${TZ:-Asia/Tokyo}"
         IMAGEARCH: ${IMAGEARCH:-arm64v8/}
         GIT_DELTA_VERSION: "0.18.2"
         ZSH_IN_DOCKER_VERSION: "1.2.0"
-    cap_add:
-      - NET_ADMIN
-      - NET_RAW
+    depends_on:
+      network-owner:
+        condition: service_started
+        restart: true
+      firewall:
+        condition: service_completed_successfully
+        restart: true
+      playwright-cache-init:
+        condition: service_completed_successfully
+        required: false
+    cap_drop: [NET_ADMIN, NET_RAW]
+    working_dir: /workspaces/${AGENTIC_WORKSPACE_BASENAME:?Run init-agentic-storage.sh}
     volumes:
-      - claude-code-bashhistory:/commandhistory
-      - claude-code-config:/home/node/.claude
-      - codex-config:/home/node/.codex
-      - codex-agents:/home/node/.agents
-      - ${LOCAL_WORKSPACE_FOLDER:-.}/..:/workspace
+      - type: volume
+        source: agentic-storage
+        target: /commandhistory
+        volume:
+          nocopy: true
+          subpath: projects/${AGENTIC_PROJECT_ID:?Set a unique AGENTIC_PROJECT_ID}/commandhistory
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.claude
+        volume:
+          nocopy: true
+          subpath: shared/homes/claude
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.codex
+        volume:
+          nocopy: true
+          subpath: shared/homes/codex
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.agents
+        volume:
+          nocopy: true
+          subpath: shared/homes/agents
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.agents/skills
+        volume:
+          nocopy: true
+          subpath: shared/skills
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.agentic-profile
+        volume:
+          nocopy: true
+          subpath: shared/locks
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.gemini
+        volume:
+          nocopy: true
+          subpath: shared/homes/agy
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.local/share/keyrings
+        volume:
+          nocopy: true
+          subpath: shared/keyrings
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.cache/agentic-playwright
+        volume:
+          nocopy: true
+          subpath: shared/playwright-browsers
+      - type: bind
+        source: ..
+        target: /workspaces/${AGENTIC_WORKSPACE_BASENAME:?Run init-agentic-storage.sh}
+        bind:
+          create_host_path: false
     environment:
       CLAUDE_CONFIG_DIR: /home/node/.claude
+      AGENTIC_WORKSPACE_PATH: /workspaces/${AGENTIC_WORKSPACE_BASENAME:?Run init-agentic-storage.sh}
       POWERLEVEL9K_DISABLE_GITSTATUS: "true"
       GH_TOKEN: ${GH_TOKEN}
       GIT_USER_NAME: ${GIT_USER_NAME:-}
@@ -29,8 +98,96 @@ services:
       ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
 
+      AGENTIC_DESIGN_MODEL: ${AGENTIC_DESIGN_MODEL:-claude-opus-5-6}
+      AGENTIC_REVIEW_MODEL: ${AGENTIC_REVIEW_MODEL:-gpt-6.3-astra}
+      AGENTIC_GEMINI_MODEL: ${AGENTIC_GEMINI_MODEL:-gemini-4-neon}
+      AGENTIC_DESIGN_EFFORT: ${AGENTIC_DESIGN_EFFORT:-medium}
+      AGENTIC_REVIEW_EFFORT: ${AGENTIC_REVIEW_EFFORT:-max}
+      AGENTIC_REVIEW_SANDBOX: ${AGENTIC_REVIEW_SANDBOX-danger-full-access}
+      AGENTIC_GEMINI_EFFORT: ${AGENTIC_GEMINI_EFFORT:-high}
+      AGENTIC_IMPLEMENT_PROVIDER: ${AGENTIC_IMPLEMENT_PROVIDER-codex}
+      AGENTIC_CODEX_IMPLEMENT_MODEL: ${AGENTIC_CODEX_IMPLEMENT_MODEL-gpt-6.3-astra}
+      AGENTIC_CODEX_IMPLEMENT_EFFORT: ${AGENTIC_CODEX_IMPLEMENT_EFFORT-max}
+      AGENTIC_CLAUDE_IMPLEMENT_MODEL: ${AGENTIC_CLAUDE_IMPLEMENT_MODEL-claude-opus-5-6}
+      AGENTIC_CLAUDE_IMPLEMENT_EFFORT: ${AGENTIC_CLAUDE_IMPLEMENT_EFFORT-medium}
+
+  # Keep the network namespace alive without any project or credential
+  # mount. The privileged firewall setup exits before the devcontainer starts.
+  network-owner:
+    image: busybox:1.37
+    user: "65534:65534"
+    init: true
+    command: ["sleep", "2147483647"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  firewall:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: firewall-admin
+    network_mode: service:network-owner
+    depends_on:
+      network-owner:
+        condition: service_started
+        restart: true
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    # iptables -m set queries ipset over an IPv4 raw socket.
+    cap_add: [NET_ADMIN, NET_RAW]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    tmpfs:
+      - /run:rw,nosuid,nodev,noexec,size=1m,mode=0700
+
+  # Only the browser prefetch process can reach download endpoints before the
+  # development container starts; it receives no repo or credential mounts.
+  playwright-cache-init:
+    init: true
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: playwright-cache-preparer
+      # Only this small build resolves the current npm dist-tag. The main
+      # image copies the exact installed package through the service context.
+      no_cache: true
+      args:
+        IMAGEARCH: ${IMAGEARCH:-arm64v8/}
+        PLAYWRIGHT_CLI_VERSION: ${PLAYWRIGHT_CLI_VERSION:-latest}
+    command: /usr/local/bin/init-playwright-browser.sh
+    user: "${AGENTIC_STORAGE_UID:-1000}:${AGENTIC_STORAGE_GID:-1000}"
+    working_dir: /tmp
+    environment:
+      HOME: /home/node
+      XDG_CACHE_HOME: /tmp/agentic-cache
+      XDG_CONFIG_HOME: /tmp/agentic-config
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    restart: "no"
+    networks:
+      - playwright-download
+    volumes:
+      - type: volume
+        source: agentic-storage
+        target: /home/node/.cache/agentic-playwright
+        volume:
+          nocopy: true
+          subpath: shared/playwright-browsers
+
+networks:
+  default:
+    enable_ipv6: false
+  playwright-download:
+
 volumes:
-  claude-code-bashhistory:
-  claude-code-config:
-  codex-config:
-  codex-agents:
+  agentic-storage:
+    external: true
+    name: ${AGENTIC_STORAGE_VOLUME:-agentic-devcontainer-state}

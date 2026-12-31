@@ -9,7 +9,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/workspace/.claude/hooks/check-bash-command.sh"
+            "command": "root=\"${AGENTIC_WORKSPACE_PATH:-${CLAUDE_PROJECT_DIR:-}}\"; test -n \"$root\" || exit 2; root=$(git -C \"$root\" rev-parse --show-toplevel) || exit 2; test -f \"$root/.claude/hooks/check-bash-command.sh\" || exit 2; exec bash \"$root/.claude/hooks/check-bash-command.sh\""
           }
         ]
       }

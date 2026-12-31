@@ -78,7 +78,7 @@ paginate: true
 <div class="cols cols-3">
 <div>
 <h3>隔離</h3>
-<p>作業は <code>/workspace</code> のみ。コンテナを捨てれば環境は元に戻る。</p>
+<p>作業は <code>/workspaces/&lt;repo&gt;</code>。コンテナを捨てれば環境は元に戻る。</p>
 </div>
 <div>
 <h3>出口を絞る</h3>
@@ -168,7 +168,7 @@ paginate: true
 <p class="container-label">DEVCONTAINER（隔離環境）</p>
 <div class="container-grid">
 <div class="cell"><h4>Claude Code / Codex CLI</h4><p>エージェント本体</p></div>
-<div class="cell"><h4>/workspace</h4><p>作業できる唯一の場所</p></div>
+<div class="cell"><h4>/workspaces/&lt;repo&gt;</h4><p>作業できる唯一の場所</p></div>
 <div class="cell"><h4>PreToolUse フック</h4><p><code>check-bash-command.sh</code></p></div>
 <div class="cell"><h4>iptables + ipset</h4><p><code>init-firewall.sh</code></p></div>
 </div>

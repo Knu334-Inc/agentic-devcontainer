@@ -2,26 +2,46 @@
 set -euo pipefail  # Exit on error, undefined vars, and pipeline failures
 IFS=$'\n\t'       # Stricter word splitting
 
-# 1. Extract Docker DNS info BEFORE any flushing
-DOCKER_DNS_RULES=$(iptables-save -t nat | grep "127\.0\.0\.11" || true)
-
-# Flush existing rules and delete existing ipsets
+# Keep Docker-managed NAT and mangle tables intact (including internal DNS).
+# Close the default policies before flushing our namespace's filter rules.
+# A partial failure must never leave the readiness marker or local positive
+# control available.
+ipv6_supported=false
+[[ ! -e /proc/net/if_inet6 ]] || ipv6_supported=true
+fail_closed() {
+    rc=$?
+    if (( rc != 0 )); then
+        echo "ERROR: Firewall initialization failed; closing traffic." >&2
+        if "$ipv6_supported"; then
+            ip6tables -P INPUT DROP || true
+            ip6tables -P FORWARD DROP || true
+            ip6tables -P OUTPUT DROP || true
+            ip6tables -F || true
+        fi
+        iptables -P INPUT DROP || true
+        iptables -P FORWARD DROP || true
+        iptables -P OUTPUT DROP || true
+        iptables -F || true
+    fi
+}
+trap fail_closed EXIT
+iptables -P INPUT DROP
+iptables -P FORWARD DROP
+iptables -P OUTPUT DROP
 iptables -F
 iptables -X
-iptables -t nat -F
-iptables -t nat -X
-iptables -t mangle -F
-iptables -t mangle -X
 ipset destroy allowed-domains 2>/dev/null || true
 
-# 2. Selectively restore ONLY internal Docker DNS resolution
-if [ -n "$DOCKER_DNS_RULES" ]; then
-    echo "Restoring Docker DNS rules..."
-    iptables -t nat -N DOCKER_OUTPUT 2>/dev/null || true
-    iptables -t nat -N DOCKER_POSTROUTING 2>/dev/null || true
-    echo "$DOCKER_DNS_RULES" | xargs -L 1 iptables -t nat
-else
-    echo "No Docker DNS rules to restore"
+# There is no IPv6 allowlist. Close that path rather than silently allowing
+# it if a kernel provides IPv6, while preserving local ::1 communication.
+if "$ipv6_supported"; then
+    ip6tables -P INPUT DROP
+    ip6tables -P FORWARD DROP
+    ip6tables -P OUTPUT DROP
+    ip6tables -F
+    ip6tables -X
+    ip6tables -A INPUT -i lo -j ACCEPT
+    ip6tables -A OUTPUT -o lo -j ACCEPT
 fi
 
 # First allow DNS and localhost before any restrictions
@@ -40,9 +60,24 @@ iptables -A OUTPUT -o lo -j ACCEPT
 # Create ipset with CIDR support
 ipset create allowed-domains hash:net
 
+# Bootstrap only the two metadata HTTPS endpoints. Do not allow arbitrary
+# outbound traffic during DNS/range preparation. Remove these temporary
+# rules before installing the final allowlist.
+bootstrap_ips=()
+for host in api.github.com www.gstatic.com; do
+    ips=$(dig +noall +answer A "$host" | awk '$4 == "A" {print $5}' | sort -u)
+    [[ -n "$ips" ]] || { echo "ERROR: Failed to resolve $host" >&2; exit 1; }
+    while read -r ip; do
+        [[ "$ip" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || exit 1
+        iptables -A OUTPUT -p tcp --dport 443 -d "$ip" -j ACCEPT
+        iptables -A INPUT -p tcp --sport 443 -s "$ip" -m state --state ESTABLISHED -j ACCEPT
+        bootstrap_ips+=("$ip")
+    done <<< "$ips"
+done
+
 # Fetch GitHub meta information and aggregate + add their IP ranges
 echo "Fetching GitHub IP ranges..."
-gh_ranges=$(curl -s https://api.github.com/meta)
+gh_ranges=$(curl -4 --fail --silent --show-error --connect-timeout 10 --max-time 60 https://api.github.com/meta)
 if [ -z "$gh_ranges" ]; then
     echo "ERROR: Failed to fetch GitHub IP ranges"
     exit 1
@@ -54,6 +89,8 @@ if ! echo "$gh_ranges" | jq -e '.web and .api and .git' >/dev/null; then
 fi
 
 echo "Processing GitHub IPs..."
+github_cidrs=$(echo "$gh_ranges" | jq -er '(.web + .api + .git)[]' | aggregate -q)
+[[ -n "$github_cidrs" ]] || exit 1
 while read -r cidr; do
     if [[ ! "$cidr" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}/[0-9]{1,2}$ ]]; then
         echo "ERROR: Invalid CIDR range from GitHub meta: $cidr"
@@ -61,11 +98,11 @@ while read -r cidr; do
     fi
     echo "Adding GitHub range $cidr"
     ipset add allowed-domains "$cidr"
-done < <(echo "$gh_ranges" | jq -r '(.web + .api + .git)[]' | aggregate -q)
+done <<< "$github_cidrs"
 
 # Fetch Google IP ranges and add all IPv4 CIDRs
 echo "Fetching Google IP ranges..."
-google_ranges=$(curl -s https://www.gstatic.com/ipranges/goog.json)
+google_ranges=$(curl -4 --fail --silent --show-error --connect-timeout 10 --max-time 60 https://www.gstatic.com/ipranges/goog.json)
 if [ -z "$google_ranges" ]; then
     echo "ERROR: Failed to fetch Google IP ranges"
     exit 1
@@ -77,6 +114,8 @@ if ! echo "$google_ranges" | jq -e '.prefixes' >/dev/null; then
 fi
 
 echo "Processing Google IPs..."
+google_cidrs=$(echo "$google_ranges" | jq -er '.prefixes[] | select(.ipv4Prefix != null) | .ipv4Prefix')
+[[ -n "$google_cidrs" ]] || exit 1
 while read -r cidr; do
     if [[ ! "$cidr" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}/[0-9]{1,2}$ ]]; then
         echo "ERROR: Invalid CIDR range from Google: $cidr"
@@ -84,12 +123,20 @@ while read -r cidr; do
     fi
     echo "Adding Google range $cidr"
     ipset add allowed-domains "$cidr"
-done < <(echo "$google_ranges" | jq -r '.prefixes[] | select(.ipv4Prefix != null) | .ipv4Prefix')
+done <<< "$google_cidrs"
+
+# The metadata bootstrap is temporary; the final ranges remain unchanged.
+for ip in "${bootstrap_ips[@]}"; do
+    iptables -D OUTPUT -p tcp --dport 443 -d "$ip" -j ACCEPT
+    iptables -D INPUT -p tcp --sport 443 -s "$ip" -m state --state ESTABLISHED -j ACCEPT
+done
 
 # Resolve and add other allowed domains
 for domain in \
     "registry.npmjs.org" \
     "api.anthropic.com" \
+    "raw.githubusercontent.com" \
+    "codeload.github.com" \
     "marketplace.visualstudio.com" \
     "vscode.blob.core.windows.net" \
     "update.code.visualstudio.com" \
@@ -148,7 +195,7 @@ iptables -A OUTPUT -j REJECT --reject-with icmp-admin-prohibited
 
 echo "Firewall configuration complete"
 echo "Verifying firewall rules..."
-if curl --connect-timeout 5 https://example.com >/dev/null 2>&1; then
+if curl -4 --connect-timeout 5 --max-time 10 https://example.com >/dev/null 2>&1; then
     echo "ERROR: Firewall verification failed - was able to reach https://example.com"
     exit 1
 else
@@ -156,9 +203,15 @@ else
 fi
 
 # Verify GitHub API access
-if ! curl --connect-timeout 5 https://api.github.com/zen >/dev/null 2>&1; then
+if ! curl -4 --connect-timeout 5 --max-time 10 https://api.github.com/zen >/dev/null 2>&1; then
     echo "ERROR: Firewall verification failed - unable to reach https://api.github.com"
     exit 1
 else
     echo "Firewall verification passed - able to reach https://api.github.com as expected"
 fi
+
+# This receipt is installed last, after both policy families and the access
+# controls are verified. The developer can check it with a local UDP send.
+iptables -I OUTPUT 1 -d 127.254.254.253/32 -j DROP
+iptables -C OUTPUT -d 127.254.254.253/32 -j DROP
+echo "Firewall ready."
