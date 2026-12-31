@@ -101,7 +101,7 @@ fi
 docker volume create "$volume" >/dev/null
 # The ordinary lightweight initializer stays on BusyBox. Only explicit legacy
 # migration needs JSON parsing; use the same Node base as the development image.
-storage_image=busybox:1.37
+storage_image=busybox:latest
 [ "$migrate" != migrate ] || storage_image=node:26-trixie-slim
 docker run --rm -i --network none --user 0:0 \
     --mount "type=volume,src=$volume,dst=/state,volume-nocopy" \
