@@ -184,6 +184,7 @@ RUN curl -fsSL https://claude.ai/install.sh | zsh && \
   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 
 RUN echo 'alias codex="codex --no-daemon"' >> ~/.zshrc
+RUN echo 'alias agentic-rc="agentic-session agentic-orchestrator --remote-control"' >> ~/.zshrc
 
 # Install Antigravity CLI as the non-root user. The installer supports Linux
 # arm64 and amd64; the local bin directory is already added to PATH below.

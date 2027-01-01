@@ -55,7 +55,7 @@ bash .devcontainer/init-agentic-storage.sh --migrate
 
 旧共有プロファイルまたは旧プロジェクト専用ホームがあると通常の初期化は停止して上のコマンドを案内する。移行コマンドは使用中のコンテナがあれば拒否し、旧共有領域のportable allowlistだけ（認証、グローバル設定、Skill等）を新しい空の共有ホームへ一度だけコピーする。旧プロジェクトに残った認証・SQLite・会話・信頼情報は混ぜない。例外としてClaudeの移行では旧共有のOAuth資格情報に含まれるaccountUuidとorganizationUuidを、移行元プロジェクトの `.claude.json` 内の `oauthAccount` と照合する。両方一致しメール情報も存在する場合だけ、本人識別に必要な項目（accountUuid、organizationUuid、emailAddress、取得済みならorganizationName）を新しい `.claude.json` に作成する。旧プロジェクトの信頼・MCP・履歴などは取り込まない。不一致・欠落・不正JSON・シンボリックリンク等の場合は旧資格情報を保持したまま、新ホームへのClaude資格情報コピーを取り消し、初回の `claude auth login` を案内する。通常の初期化はBusyBoxのまま、明示的移行時だけ開発イメージと同じNodeベースをJSON処理に使用する。既に共有ホームがあれば再コピーしない。移行するallowlist内のシンボリックリンク・特殊ファイルは停止する。エラー時は旧データをそのまま残す。既存のキーリング・共通Skill・ブラウザキャッシュは引き続き使用する。
 
-3. 再ビルドして、実際の作業パスと認証状態を確認する。認証情報が旧共有領域に正常同期されていなかった場合は、新共有ホームでログインを行う。 すでに直接共有方式に移行済みでClaudeのログイン状態が有効でもemail/userId/accountIdが未取得の場合は `claude auth login` で本人情報を再生成する。新しいホームは上書きしない。Antigravityも認証が引き継がれなければキーリング解除後に `agy` でログインする。旧版の `agentic-profile sync` / `resolve` は不要で、新版では実行しない。
+3. 再ビルドして、実際の作業パスと認証状態を確認する。認証情報が旧共有領域に正常同期されていなかった場合は、新共有ホームでログインを行う。 すでに直接共有方式に移行済みでClaudeのログイン状態が有効でもemail/userId/accountIdが未取得の場合は `claude auth login` で本人情報を再生成する。新しいホームは上書きしない。Antigravityも認証が引き継がれなければ `agentic-session agy login --no-browser` でキーリングを解除してログインする。旧版の `agentic-profile sync` / `resolve` は不要で、新版では実行しない。
 4. 他のリポジトリでは通常の初期化を実行して同じ共有ホームを利用する。
 
 ### 旧会話の扱い
@@ -70,7 +70,7 @@ bash .devcontainer/init-agentic-storage.sh --migrate
 
 同じリポジトリ内でAntigravityのオーケストレーターとClaude/Codexのforeground Remote Control、および別のdesign/review起動を独自ロックで拒否しない。別コンテナのネイティブファイル/DB同時更新、アカウント・Remote Controlの実通信は実環境で確認する。ログイン/ログアウト・グローバル設定変更は稼働中の他CLIに影響し得るので、役割処理中は変更しない。CLIのデタッチ型サーバーは共有ランタイムの衝突を避けるため引き続き対象外。tmuxの端末デタッチは可能。
 
-GNOME Keyring は別個のD-Busデーモンによる同じ暗号化ファイルへの同時書き込みを避けるため、共有ボリュームにつき一つの `agentic-session` を維持する。別リポジトリでAntigravityを起動する際は先に旧シェルを終了する。Claude/Codexのfile認証と役割呼び出しはこのプロバイダーロックに依存しない。
+GNOME Keyring は別個のD-Busデーモンによる同じ暗号化ファイルへの同時書き込みを避けるため、共有ボリュームにつき一つの `agentic-session COMMAND [ARG...]` を維持する。例えば `agentic-session agentic-orchestrator --remote-control` と起動する。コマンドの実行中だけ専用D-Busと排他ロックを保持し、コマンド終了後は元のシェルに戻る。引数なしの対話シェル起動は行わない。別リポジトリでAntigravityを起動する際は先に稼働中のコマンドを終了する。Claude/Codexのfile認証と役割呼び出しはこのプロバイダーロックに依存しない。
 
 不足Skill・Context7・statusline・Antigravityテーマの初期化だけを排他にする。通常CLIは同じ共有ロックを取得しながら並行利用できる。CLIが稼働中なら初期化を延期するので設定の読取り・書換えが重ならない。既存の設定を上書きしない。初期化を保留した場合は他CLIの設定変更を終えてから `init-agentic-profile.sh` を再実行する。
 
