@@ -11,18 +11,14 @@
 ## 初回セットアップ
 
 1. 最初にホストで [外部共有ボリュームとリポジトリ用領域](shared-agent-profile.md) を用意し、DevContainer を再ビルドする。認証・グローバル設定・会話は1ボリューム内の共通ネイティブCLIホームに保存し、作業フォルダごとのCLI会話分類を使う。
-2. Linux の Secret Service を利用するため、コンテナのターミナルで次を実行する。パスワードはログインキーチェーンの新規作成・解除に使うローカルのパスワード。Google のパスワードではない。空のパスワードやファイルへの平文保存は使わない。
+2. Linux の Secret Service を利用するため、Antigravity の起動コマンドを `agentic-session COMMAND [ARG...]` に渡す。パスワードはログインキーチェーンの新規作成・解除に使うローカルのパスワード。Google のパスワードではない。空のパスワードやファイルへの平文保存は使わない。
+
+   引数なしでは使い方を表示して終了する（`--help` でも確認可能）。新しい対話シェルは起動しない。コマンドごとに専用の D-Bus を起動し、Secret Service の login/default collection が実際に解除済みであることを確認してから指定コマンドを実行する。指定コマンドの終了とともに D-Bus セッション・排他ロックも終了し、元のシェルに戻る。コンテナを再作成してもボリュームは残るが、新しいセッションではキーチェーンの解除が必要。接続や解除に失敗したら先へ進まず、[公式トラブルシューティング](https://antigravity.google/docs/cli/troubleshooting/)を確認する。
+
+3. 各 CLI を認証する。Claude/Codex のファイル認証は D-Bus セッションを必要としない。既存の `ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY` によるプロキシ認証を使っている場合は、直接のサブスクリプションログインに必要な設定を意識して切り替える。実際の .env は自動編集しない。API キーはこの構成に必須ではない。
 
    ```bash
-   agentic-session
-   ```
-
-   以降の操作は同じ D-Bus セッション（起動された Zsh）で行う。コンテナを再作成してもボリュームは残るが、新しいセッションではキーチェーンの解除が必要。Secret Service の login/default collection が実際に解除済みであることを確認してからシェルを開始する。接続や解除に失敗したら先へ進まず、[公式トラブルシューティング](https://antigravity.google/docs/cli/troubleshooting/)を確認する。
-
-3. 各 CLI を認証する。既存の `ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY` によるプロキシ認証を使っている場合は、直接のサブスクリプションログインに必要な設定を意識して切り替える。実際の .env は自動編集しない。API キーはこの構成に必須ではない。
-
-   ```bash
-   agy login --no-browser
+   agentic-session agy login --no-browser
    env -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude auth login
    codex login
    ```
@@ -32,9 +28,9 @@
 4. Antigravity の公式プラグイン導入手順で Superpowers をインストールする（共有プロファイルごとに初回のみ。既に共有側に存在する場合は不要）。
 
    ```bash
-   agy plugin install https://github.com/obra/superpowers
-   agy models
-   agentic-orchestrator
+   agentic-session agy plugin install https://github.com/obra/superpowers
+   agentic-session agy models
+   agentic-session agentic-orchestrator
    ```
 
    `/skills` で Superpowers と `agentic-orchestration` が見えることを確認する。専用 Skill は `.agents/skills.json` を通じて `.devcontainer/antigravity-skills/` から読み込むため、Codex の通常の `.agents/skills/` や Claude の `.claude/skills/` へはコピーしない。個別に Claude/Codex で直接作業する既存の手順は継続できる。
@@ -48,9 +44,10 @@ tmux の **中で** CLI の foreground セッションを起動しておく。tm
 ```bash
 tmux new -s neon
 # ここから tmux の pane 内で実行
-agentic-session
-agentic-orchestrator --remote-control
+agentic-session agentic-orchestrator --remote-control
 ```
+
+コンテナのZshでは、同じコマンドを短縮したalias `agentic-rc` も利用できる。
 
 表示された Remote Control の案内で同じGoogleアカウントから接続する。既存の対話中は `/remote-control` でも接続できる。tmuxをデタッチするときはCtrl+Bの後にD、再接続は `tmux attach -t neon`。D-Busとキーチェーンを保持するため、`agentic-session` の中でデタッチするtmuxを新規起動する順序にしない。
 
@@ -77,7 +74,7 @@ AGENTIC_REVIEW_EFFORT=max
 各呼び出しの `--model`・`--effort` が設定より優先する。新しいモデルが登場したら、そのCLIの正式なモデルIDに変更するだけでスクリプトの編集は不要。旧コマンド `agentic-neon` も互換エイリアスとして残す。Antigravity は起動後も `/model`・`/effort` でそのセッションの変更ができる。通常の `agy` / `claude` / `codex` を直接起動する場合はそれぞれのCLIの設定に従う。
 
 ```bash
-agentic-orchestrator --effort xhigh
+agentic-session agentic-orchestrator --effort xhigh
 agentic-role design --effort high < /tmp/design-prompt.md
 agentic-role review --effort medium --candidate "$CANDIDATE_ID" < /tmp/review-prompt.md
 ```
@@ -85,7 +82,7 @@ agentic-role review --effort medium --candidate "$CANDIDATE_ID" < /tmp/review-pr
 モデルIDを個別に変更することもできる（`NEW_MODEL_ID` は実際のIDで置き換える）:
 
 ```bash
-agentic-orchestrator --model "$NEW_MODEL_ID" --effort high
+agentic-session agentic-orchestrator --model "$NEW_MODEL_ID" --effort high
 agentic-role design --model "$NEW_MODEL_ID" --effort medium < /tmp/design-prompt.md
 agentic-role review --model "$NEW_MODEL_ID" --effort max --candidate "$CANDIDATE_ID" < /tmp/review-prompt.md
 ```
@@ -107,7 +104,7 @@ agentic-role review --model "$NEW_MODEL_ID" --effort max --candidate "$CANDIDATE
 ~/.local/share/agentic-profile-venv/bin/python -m unittest discover -s tests -v
 ```
 
-模擬 CLI によりモデル指定・読取専用・明示 resume・認証拒否・異常終了・矛盾したレビューの拒否を検査する。さらに2つの仮想リポジトリで共有ホーム・作業パスの衝突防止・旧データの移行・ネイティブCLI呼び出しを検査する。Docker ビルド後は実際のアカウントで `agy login --status`・`agy models`、通常の Claude/Codex ログイン状態、専用 Skill の発見、短い設計とレビューの試行を確認する。模擬試験は実際のプロバイダー認証や実モデルの応答を保証しない。
+模擬 CLI によりモデル指定・読取専用・明示 resume・認証拒否・異常終了・矛盾したレビューの拒否を検査する。さらに2つの仮想リポジトリで共有ホーム・作業パスの衝突防止・旧データの移行・ネイティブCLI呼び出しを検査する。Docker ビルド後は実際のアカウントで `agentic-session agy login --status`・`agentic-session agy models`、通常の Claude/Codex ログイン状態、専用 Skill の発見、短い設計とレビューの試行を確認する。模擬試験は実際のプロバイダー認証や実モデルの応答を保証しない。
 
 ## 参考
 
